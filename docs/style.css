@@ -334,3 +334,5 @@ button.barrow:active{opacity:.6}
 .filterbtn .n{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--accent);color:var(--on-accent);font-size:12px;font-weight:700}
 .chip[aria-pressed="true"] .n{background:var(--on-accent);color:var(--accent)}
 .fgroup{margin:16px 4px 8px;font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+
+.pill.srv{background:color-mix(in oklch, var(--s5) 16%, transparent);color:var(--s5);font-size:11px;padding:2px 7px;margin-right:4px}

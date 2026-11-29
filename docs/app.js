@@ -250,7 +250,7 @@ function statusPill(w) {
 function wineRow(w, opts = {}) {
   const meta = [w.w, w.s, pais(w.c)].filter(Boolean).join(" · ");
   const right = opts.had
-    ? `<span class="qty">${fmtDate(w.had)}</span>${w.nota ? `<span class="qty">${esc(w.nota.replace(/⭐️ ?/g, "★").replace(/ /g, ""))}</span>` : ""}`
+    ? `${w.srv === "Taça" ? `<span class="pill srv">taça</span>` : ""}<span class="qty">${fmtDate(w.had)}</span>${w.nota ? `<span class="qty">${esc(w.nota.replace(/⭐️ ?/g, "★").replace(/ /g, ""))}</span>` : ""}`
     : `${statusPill(w)}<span class="qty">${nBottles(w) > 1 ? `${nBottles(w)}× ` : ""}${w.pos.length ? `<span class="code codes">${esc(w.pos[0])}${w.pos.length > 1 ? ` +${w.pos.length - 1}` : ""}</span>` : `<span class="codes">sem lugar</span>`}</span>`;
   return `<button class="wine" data-id="${w.id}">
     ${bottleIcon(w)}
@@ -269,7 +269,7 @@ const searchBox = (val, ph) => `<div class="search glass"><svg class="i" viewBox
 // procura em qualquer dado do vinho; com várias palavras, todas precisam aparecer ("malbec 2024 joão")
 const hay = (w) => norm([w.n, w.w, w.c, PT[w.c], w.s, ...(w.g || []), ...(w.reg || []), ...(w.pos || []), w.k, w.nat && "natural",
   S.tripBy.get(w.t)?.n, w.ven, ...(w.ppl || []), w.com, w.nota && w.nota.replace(/⭐️ ?/g, "★"), w.bought,
-  w.had, w.had && fmtDate(w.had), w.had && MESES[+w.had.slice(5, 7) - 1], w.tag === "Had" ? "bebido bebi" : "adega",
+  w.had, w.had && fmtDate(w.had), w.had && MESES[+w.had.slice(5, 7) - 1], w.tag === "Had" ? `bebido bebi ${w.srv === "Taça" ? "taça taca fora" : "garrafa"}` : "adega",
   w.v != null && `R$${Math.round(w.v)} ${Math.round(w.v)}`, w.viv != null && `vivino ${w.viv}`].filter(Boolean).join(" "));
 const matches = (w, q) => { const t = norm(q).split(/\s+/).filter(Boolean); if (!t.length) return true; const h = hay(w); return t.every((x) => h.includes(x)); };
 // campo de busca que não é recriado a cada letra (recriar o campo faz o iPhone "comer" letras e o corretor)
@@ -421,10 +421,10 @@ const haptic = (() => {
     } catch {}
   };
 })();
-let novoEl = null;                                       // o formulário de nova garrafa sobrevive a fechar a folha
+let novoEl = null, foraEl = null, novoModo = "adega";   // os formulários sobrevivem a fechar a folha
 function openSheet(html, onMount) {
   const sh = $("#sheet"), bg = $("#sheetBg");
-  novoEl?.remove();
+  novoEl?.remove(); foraEl?.remove();
   $("#sheetBody").innerHTML = html;
   const m = $("main"); m.style.transformOrigin = `50% ${window.scrollY + innerHeight / 2}px`;
   document.body.classList.add("sheeted");
@@ -474,7 +474,7 @@ function openWine(w, ctxCode) {
     ["Safra", w.s], ["Tipo", [w.k, w.nat ? "natural" : ""].filter(Boolean).join(", ")],
     ["Preço", w.v != null ? brl(w.v) : ""], ["Vivino", w.viv], ["Álcool", w.abv != null ? `${String(w.abv).replace(".", ",")}%` : ""],
     ["Viagem", trip ? trip.n : ""], ["Comprado", [w.bought, w.pur && fmtDate(w.pur)].filter(Boolean).join(" · ")],
-    ...(isCellar(w) ? [] : [["Bebido", fmtDate(w.had)], ["Onde", w.ven], ["Com", (w.ppl || []).join(", ")], ["Nota", w.nota]]),
+    ...(isCellar(w) ? [] : [["Bebido", fmtDate(w.had)], ["Como", w.srv === "Taça" ? "Taça (fora de casa)" : "Garrafa"], ["Onde", w.ven], ["Com", (w.ppl || []).join(", ")], ["Nota", w.nota]]),
   ].filter(([, v]) => v != null && v !== "");
   const garr = nBottles(w);
   const posHtml = isCellar(w) ? `
@@ -587,9 +587,9 @@ function openDrink(w, ctxCode) {
 // aplica na tela o "bebi" que ficou na fila, para a adega não mostrar a garrafa que já saiu
 function drankLocally(w, code, body) {
   const n = nBottles(w);
-  const had = { ...w, id: "local-" + Date.now(), tag: "Had", had: body.date, ven: body.where, ppl: body.people, nota: body.nota || null, pos: [], b: 1, j: undefined };
+  const had = { ...w, id: "local-" + Date.now(), tag: "Had", srv: "Garrafa", had: body.date, ven: body.where, ppl: body.people, nota: body.nota || null, pos: [], b: 1, j: undefined };
   if (n > 1) { w.b = n - 1; w.pos = w.pos.filter((c) => c !== (code || w.pos[w.pos.length - 1])); w.j = janelaDe(w); S.wines.push(had); }
-  else Object.assign(w, { tag: "Had", had: body.date, ven: body.where, ppl: body.people, nota: body.nota || null, pos: [], j: undefined });
+  else Object.assign(w, { tag: "Had", srv: "Garrafa", had: body.date, ven: body.where, ppl: body.people, nota: body.nota || null, pos: [], j: undefined });
   render();
 }
 
@@ -762,9 +762,79 @@ function bindTag(root, id) {
   inp.addEventListener("change", add);
   return () => { add(); return vals; };
 }
-function openNovo() {
-  if (!novoEl) { novoEl = document.createElement("div"); renderNovo(novoEl); }   // mantém o que foi digitado
-  openSheet(`<p class="eyebrow">Adega</p><h2>Nova garrafa</h2><p class="sub">Por foto ou à mão, direto no Notion.</p>`, (root) => root.appendChild(novoEl));
+function openNovo(modo = novoModo) {
+  novoModo = modo;
+  if (modo === "adega" && !novoEl) { novoEl = document.createElement("div"); renderNovo(novoEl); }   // mantém o que foi digitado
+  if (modo === "fora" && !foraEl) { foraEl = document.createElement("div"); renderFora(foraEl); }
+  const fora = modo === "fora";
+  openSheet(`<div class="seg glass" style="margin:2px 0 14px"><button data-m="adega" aria-pressed="${!fora}">Guardar na adega</button><button data-m="fora" aria-pressed="${fora}">Bebi fora</button></div>
+    <p class="eyebrow">${fora ? "Fora de casa" : "Adega"}</p><h2>${fora ? "Bebi fora" : "Nova garrafa"}</h2>
+    <p class="sub">${fora ? "Taça ou garrafa num restaurante, bar ou casa de alguém. Não mexe na adega." : "Por foto ou à mão, direto no Notion."}</p>`, (root) => {
+    root.appendChild(fora ? foraEl : novoEl);
+    $$(".seg [data-m]", root).forEach((b) => b.onclick = () => { if (b.dataset.m !== novoModo) { haptic(); openNovo(b.dataset.m); } });
+  });
+}
+
+/* ================= BEBI FORA (taça ou garrafa fora de casa) ================= */
+function renderFora(root) {
+  const people = S.opts?.people?.length ? S.opts.people : [...new Set(S.wines.flatMap((x) => x.ppl || []))].sort();
+  const freq = new Map(); S.wines.forEach((x) => (x.ppl || []).forEach((p) => freq.set(p, (freq.get(p) || 0) + 1)));
+  const topPeople = [...people].sort((a, b) => (freq.get(b) || 0) - (freq.get(a) || 0)).slice(0, 10);
+  const venues = [...new Set(S.wines.map((x) => x.ven).filter((v) => v && v !== "Casa"))].sort();
+  const o = S.opts || store.get(OPTS_KEY) || {};
+  const countries = (o.country?.length ? o.country : [...new Set(S.wines.map((w) => w.c).filter(Boolean))]).slice().sort((a, b) => (PT[a] || a).localeCompare(PT[b] || b));
+  const grapes = o.grapes?.length ? o.grapes : [...new Set(S.wines.flatMap((w) => w.g))].sort();
+  const wineries = [...new Set(S.wines.map((w) => w.w).filter(Boolean))].sort();
+  let serving = "Taça", kind = "Tinto", nota = "";
+  const sel = new Set();
+  root.innerHTML = `<form class="form" id="ff">
+    <div class="field"><label>Como</label><div class="tagpick" id="fsv">${chip("Taça", true, 'type="button" data-s="Taça"')}${chip("Garrafa", false, 'type="button" data-s="Garrafa"')}</div></div>
+    <div class="field"><label for="fn">Vinho *</label><input id="fn" required placeholder="Ex.: Catena Malbec 2022" autocomplete="off"></div>
+    <div class="two">
+      <div class="field"><label for="fd">Quando</label><input id="fd" type="date" value="${todayISO()}" required></div>
+      <div class="field"><label for="fw">Onde</label><input id="fw" list="fwl" placeholder="Restaurante, bar…" autocomplete="off"><datalist id="fwl">${venues.map((v) => `<option value="${esc(v)}">`).join("")}</datalist></div>
+    </div>
+    <div class="field"><label>Tipo</label><div class="tagpick" id="fk">${KIND_LIST.map((k) => chip(k, k === kind, `type="button" data-k="${k}"`, kindColor(k))).join("")}</div></div>
+    <div class="field"><label>Com quem</label>
+      <div class="tagpick" id="fp">${topPeople.map((p) => chip(p, false, `type="button" data-p="${esc(p)}"`)).join("")}</div>
+      <input id="fpx" list="fpl" placeholder="Outra pessoa…" style="margin-top:8px" autocomplete="off">
+      <datalist id="fpl">${people.map((v) => `<option value="${esc(v)}">`).join("")}</datalist></div>
+    <div class="field"><label>Nota</label><div class="stars" id="fnt">${NOTAS.map(([v, l]) => `<button type="button" data-n="${v}" aria-pressed="false">${l}★</button>`).join("")}</div></div>
+    <div class="two">
+      <div class="field"><label for="fwi">Produtor</label><input id="fwi" list="fwil" autocomplete="off"><datalist id="fwil">${wineries.map((v) => `<option value="${esc(v)}">`).join("")}</datalist></div>
+      <div class="field"><label for="fs">Safra</label><input id="fs" type="number" inputmode="numeric" min="1900" max="2100"></div>
+    </div>
+    <div class="two">
+      <div class="field"><label for="fc">País</label><select id="fc"><option value="">—</option>${countries.map((c) => `<option value="${esc(c)}">${esc(pais(c))}</option>`).join("")}</select></div>
+      <div class="field"><label for="fv" id="fvl">Preço da taça R$</label><input id="fv" type="number" inputmode="decimal" step="0.01" min="0"></div>
+    </div>
+    ${tagField("fg", "Uvas", grapes, "Malbec, Syrah…")}
+    <div class="field"><label for="fcm">Comentário</label><textarea id="fcm" placeholder="Como estava, com o que comeu…"></textarea></div>
+    <p class="err" id="ferr"></p>
+    <button class="btn primary" type="submit">Registrar</button>
+  </form>`;
+  const getG = bindTag(root, "fg");
+  $$("#fsv .chip", root).forEach((b) => b.onclick = () => { serving = b.dataset.s; $$("#fsv .chip", root).forEach((x) => x.setAttribute("aria-pressed", x === b)); $("#fvl", root).textContent = serving === "Taça" ? "Preço da taça R$" : "Preço da garrafa R$"; });
+  $$("#fk .chip", root).forEach((b) => b.onclick = () => { kind = kind === b.dataset.k ? null : b.dataset.k; $$("#fk .chip", root).forEach((x) => x.setAttribute("aria-pressed", x.dataset.k === kind)); });
+  $$("#fp .chip", root).forEach((b) => b.onclick = () => { const p = b.dataset.p; sel.has(p) ? sel.delete(p) : sel.add(p); b.setAttribute("aria-pressed", sel.has(p)); });
+  $$("#fnt button", root).forEach((b) => b.onclick = () => { nota = nota === b.dataset.n ? "" : b.dataset.n; $$("#fnt button", root).forEach((x) => x.setAttribute("aria-pressed", x.dataset.n === nota)); });
+  $("#ff", root).addEventListener("submit", async (e) => {
+    e.preventDefault(); haptic();
+    const btn = e.submitter; btn.disabled = true; btn.textContent = "Gravando…"; $("#ferr", root).textContent = "";
+    const v = (id) => $("#" + id, root)?.value.trim() || "";
+    const extra = v("fpx").split(",").map((x) => x.trim()).filter(Boolean);
+    const body = {
+      name: v("fn"), winery: v("fwi"), country: v("fc"), safra: v("fs"), kinds: kind ? [KIND_EN[kind]] : [], grapes: getG(), value: v("fv"), comment: v("fcm"),
+      out: { date: v("fd"), where: v("fw"), people: [...sel, ...extra], nota, serving },
+    };
+    try {
+      const r = await api("wine", body);
+      foraEl = null; novoModo = "adega";
+      closeSheet();
+      toast(serving === "Taça" ? "Taça registrada no Notion. Saúde!" : "Garrafa registrada no Notion. Saúde!", false, { label: "Desfazer", fn: () => undoOp(r.undo, "Registro desfeito") });
+      refresh(true);
+    } catch (err) { $("#ferr", root).textContent = err.message; btn.disabled = false; btn.textContent = "Registrar"; }
+  });
 }
 function renderNovo(root) {
   const o = S.opts || store.get(OPTS_KEY) || {};

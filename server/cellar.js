@@ -53,6 +53,7 @@ function toWine(page) {
     viv, abv,
     tag: g("Tags") || (had ? "Had" : null),
     had,
+    srv: had ? (g("Serving") === "Taça" ? "Taça" : "Garrafa") : null,   // vazio conta como garrafa
     pur: g("Purchase"),
     ct: (page.created_time || "").slice(0, 10),
     ven: venue(g("Where")),
@@ -139,7 +140,7 @@ export async function drink({ id, code, date, where, people, nota, comment }) {
   const codes = parseCodes(g("Position"));
   // tira o vão da garrafa bebida; se não disser qual, tira o último
   const sobra = code && codes.includes(code) ? codes.filter((c) => c !== code) : codes.slice(0, -1);
-  const comum = { "Had on": P.date(date) };
+  const comum = { "Had on": P.date(date), Serving: P.select("Garrafa") };   // da adega é sempre garrafa
   if (where) comum.Where = P.text(where);
   if (people && people.length) comum.With = P.multi(people);
   if (nota) comum.nota = P.select(nota);
@@ -176,7 +177,7 @@ export async function undo(u) {
     const b = u.before || {};
     await N.updatePage(cleanId(u.id), {
       Tags: P.status("Cellar"), Position: P.text((u.codes || []).join(", ")), "Had on": P.date(b.had || null),
-      Where: P.text(b.where || ""), With: P.multi(b.with || []), nota: P.select(b.nota || null), Comment: P.text(b.comment || ""),
+      Where: P.text(b.where || ""), With: P.multi(b.with || []), nota: P.select(b.nota || null), Comment: P.text(b.comment || ""), Serving: P.select(null),
     });
   } else if (u.type === "bottles") {
     await N.updatePage(cleanId(u.id), { Bottles: P.number(u.bottles) });
@@ -193,7 +194,7 @@ const EDITABLE = {
   abv: (v) => ["Abv", P.number(v === "" || v == null ? null : +v > 1 ? +v / 100 : +v)], bottles: (v) => ["Bottles", P.number(v)],
   grapes: (v) => ["Grapes", P.multi(v)], region: (v) => ["Region", P.multi(v)], kinds: (v) => ["Kind", P.multi(v)],
   nota: (v) => ["nota", P.select(v || null)], comment: (v) => ["Comment", P.text(v)], link: (v) => ["URL", P.url(v)],
-  boughtAt: (v) => ["Bought at", P.text(v)], purchase: (v) => ["Purchase", P.date(v || null)],
+  boughtAt: (v) => ["Bought at", P.text(v)], serving: (v) => ["Serving", P.select(v === "Taça" ? "Taça" : "Garrafa")], purchase: (v) => ["Purchase", P.date(v || null)],
 };
 export async function update({ id, fields }) {
   if (!id || !fields) throw Object.assign(new Error("Faltou o vinho ou os campos."), { status: 400 });
@@ -210,7 +211,16 @@ export { N as backend, toWine, cleanId, CODE_RE };
 /* ---------- cadastrar garrafa ---------- */
 export async function create(f) {
   if (!f.name || !f.name.trim()) throw Object.assign(new Error("Dê um nome ao vinho."), { status: 400 });
-  const props = { Name: P.title(f.name.trim()), Tags: P.status("Cellar"), Bottles: P.number(Math.max(1, +f.bottles || 1)) };
+  // f.out = { date, where, people, nota, serving }: vinho bebido fora de casa, entra direto como "Had" e não passa pela adega
+  const out = f.out && f.out.date ? f.out : null;
+  const props = { Name: P.title(f.name.trim()), Tags: P.status(out ? "Had" : "Cellar"), Bottles: P.number(out ? 1 : Math.max(1, +f.bottles || 1)) };
+  if (out) {
+    props["Had on"] = P.date(out.date);
+    props.Serving = P.select(out.serving === "Garrafa" ? "Garrafa" : "Taça");
+    if (out.where) props.Where = P.text(out.where);
+    if (out.people && out.people.length) props.With = P.multi(out.people);
+    if (out.nota) props.nota = P.select(out.nota);
+  }
   if (f.winery) props.Winery = P.text(f.winery);
   if (f.country) props.Country = P.select(f.country);
   if (f.safra) props.Safra = P.select(String(f.safra));
@@ -224,7 +234,7 @@ export async function create(f) {
   if (f.purchase) props.Purchase = P.date(f.purchase);
   if (f.trip) props.Trip = P.relation([f.trip]);
   if (f.comment) props.Comment = P.text(f.comment);
-  const codes = (f.codes || []).filter((c) => CODE_RE.test(c));
+  const codes = out ? [] : (f.codes || []).filter((c) => CODE_RE.test(c));
   if (codes.length) props.Position = P.text(codes.join(", "));
   if (f.link) props.URL = P.url(f.link);
   if (f.images && f.images.length) props.Image = P.files(f.images);

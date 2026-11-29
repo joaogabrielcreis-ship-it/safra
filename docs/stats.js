@@ -63,7 +63,9 @@ function consumo(H) {
   const since = st.period === "12m" ? new Date(now - 365 * DAY).toISOString().slice(0, 10) : st.period === "ano" ? `${y}-01-01` : "0000";
   const had = allHad.filter((w) => w.had >= since);
   const weeks = st.period === "tudo" ? Math.max(1, dias(allHad.map((w) => w.had).sort()[0] || today(), today()) / 7) : st.period === "ano" ? Math.max(1, dias(`${y}-01-01`, today()) / 7) : 52;
-  const precos = had.filter((w) => w.v != null).map((w) => w.v);
+  // taça (fora de casa) conta à parte; registro sem informação conta como garrafa
+  const tacas = had.filter((w) => w.srv === "Taça"), garr = had.filter((w) => w.srv !== "Taça");
+  const precos = garr.filter((w) => w.v != null).map((w) => w.v);
   const notas = had.filter((w) => w.viv != null).map((w) => w.viv);
   const months = [...Array(12)].map((_, i) => { const d = new Date(y, now.getMonth() - 11 + i, 1); return { k: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`, l: MES[d.getMonth()] }; });
   const years = [...new Set(allHad.map((w) => w.had.slice(0, 4)))].sort();
@@ -73,12 +75,19 @@ function consumo(H) {
   return `
     <div class="chips">${PERIODS.map(([k, l]) => H.chip(l, st.period === k, `data-period="${k}"`)).join("")}</div>
     <div class="stats">
-      ${stat(int(had.length), "garrafas abertas", `${one(had.length / weeks)} por semana`)}
+      ${stat(int(garr.length), "garrafas abertas", `${one(garr.length / weeks)} por semana${tacas.length ? ` · ${int(tacas.length)} ${tacas.length === 1 ? "taça" : "taças"} fora` : ""}`)}
       ${stat(precos.length ? brl(median(precos)) : "—", "preço mediano", precos.length ? `${int(precos.length)} com preço` : "")}
       ${stat(notas.length ? one(mean(notas)) : "—", "nota Vivino média", notas.length ? `${int(notas.length)} avaliadas` : "")}
       ${stat(int(new Set(had.map((w) => w.c).filter(Boolean)).size), "países", `${int(new Set(had.flatMap((w) => w.g || [])).size)} castas`)}
     </div>
-    ${card("Mês a mês", "Garrafas abertas nos últimos 12 meses.", cols(months.map((m) => ({ l: m.l, v: allHad.filter((w) => w.had.startsWith(m.k)).length }))))}
+    ${card("Mês a mês", "Garrafas e taças nos últimos 12 meses.", legend([["Garrafa", "var(--accent)"], ["Taça", "var(--s5)"]]) + cols(months.map((m) => {
+      const rs = allHad.filter((w) => w.had.startsWith(m.k)), t = rs.filter((w) => w.srv === "Taça").length;
+      return { l: m.l, v: rs.length, parts: [{ v: rs.length - t, color: "var(--accent)" }, { v: t, color: "var(--s5)" }] };
+    })))}
+    ${tacas.length ? card("Garrafa ou taça", "Taça é sempre fora de casa. Registros antigos contam como garrafa.", bars([
+      { l: "Garrafa", v: garr.length, x: `${Math.round((garr.length / had.length) * 100)}%` },
+      { l: "Taça", v: tacas.length, color: "var(--s5)", x: `${Math.round((tacas.length / had.length) * 100)}%` },
+    ], {}, esc) + (() => { const pt = tacas.filter((w) => w.v != null).map((w) => w.v); return pt.length ? `<p class="note" style="margin:8px 0 0">Taça custa em média ${brl(mean(pt))} (${pt.length} com preço).</p>` : ""; })()) : ""}
     ${card("Ano a ano", "Tipos de vinho abertos em cada ano.", legend(kinds.map((k) => [k, H.kindColor(k)])) + cols(years.map((yy) => {
       const rs = allHad.filter((w) => w.had.startsWith(yy));
       return { l: yy.slice(2) === String(y).slice(2) ? `${yy.slice(2)}*` : yy.slice(2), v: rs.length, parts: kinds.map((k) => ({ v: rs.filter((w) => w.k === k).length, color: H.kindColor(k) })) };
