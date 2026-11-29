@@ -7,7 +7,7 @@ const PERIODS = [["12m", "12 meses"], ["ano", "Este ano"], ["tudo", "Tudo"]];
 const WEEK = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 const MES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 const DAY = 864e5;
-const st = { tab: "consumo", period: "12m" };
+const st = { tab: "consumo", period: "12m", q: "", all: false };
 
 /* ---------- utilidades ---------- */
 const qtd = (r) => (r.tag === "Cellar" ? Math.max(1, r.b || 1) : 1);
@@ -215,10 +215,45 @@ function origens(H) {
 }
 
 /* ---------- montagem ---------- */
+/* ---------- busca no histórico: qualquer dado (vinho, uva, ano, mês, onde, com quem, nota, comentário…) ---------- */
+const estrelas = (n) => n ? (n.match(/⭐️/g) || []).length + (n.includes("½") ? 0.5 : 0) : null;
+function busca(H) {
+  const { esc, brl, fmtDate } = H;
+  const rs = H.S.wines.filter((w) => H.matches(w, st.q));
+  const had = rs.filter((w) => w.tag === "Had").sort((a, b) => (b.had || "").localeCompare(a.had || ""));
+  const cel = rs.filter(H.isCellar);
+  if (!had.length && !cel.length) return `<p class="empty">Nada encontrado no histórico nem na adega.</p>`;
+  const notas = had.map((w) => estrelas(w.nota)).filter((x) => x != null);
+  const gasto = sum(had, (w) => w.v || 0);
+  const anos = countBy(had.filter((w) => w.had), (w) => w.had.slice(0, 4));
+  const ppl = countBy(had, (w) => w.ppl);
+  const MAX = 60;
+  return `
+    <div class="stats">
+      ${stat(int(had.length), had.length === 1 ? "vez bebido" : "vezes bebido", had[0]?.had ? `última: ${fmtDate(had[0].had)}` : "")}
+      ${stat(notas.length ? one(mean(notas)) : "—", "sua nota média", notas.length ? `${notas.length} com nota` : "")}
+      ${stat(gasto ? brl(gasto) : "—", "gasto no que bebeu")}
+      ${stat(int(sum(cel, qtd)), "na adega agora", cel.length ? `${cel.length} rótulos` : "")}
+    </div>
+    ${anos.length > 1 ? card("Por ano", "", cols(anos.slice().sort((a, b) => a[0].localeCompare(b[0])).map(([l, v]) => ({ l: "’" + l.slice(2), v })))) : ""}
+    ${ppl.length ? card("Com quem", "", bars(ppl.slice(0, 6).map(([l, v]) => ({ l, v })), { color: "var(--s5)" }, esc)) : ""}
+    ${had.length ? `<div class="sect"><h2>Já bebidos</h2><span>${had.length}</span></div>
+      <div class="list">${had.slice(0, st.all ? had.length : MAX).map((w) => H.wineRow(w, { had: true })).join("")}</div>
+      ${had.length > MAX && !st.all ? `<button class="btn" id="numMore" style="margin-top:10px;width:100%">Ver todos os ${had.length}</button>` : ""}` : ""}
+    ${cel.length ? `<div class="sect"><h2>Na adega</h2><span>${cel.length}</span></div><div class="list">${cel.map((w) => H.wineRow(w)).join("")}</div>` : ""}`;
+}
+
 export function renderNum(root, H) {
   if (!H.S.wines.length) { root.innerHTML = `<p class="empty">Carregando…</p>`; return; }
-  const body = { consumo, adega, viagens, tempo, preco, origens }[st.tab](H);
-  root.innerHTML = `<div class="chips" id="numtabs" style="padding-top:4px">${TABS.map(([k, l]) => H.chip(l, st.tab === k, `data-tab="${k}"`)).join("")}</div><div class="stack">${body}</div>`;
+  const body = st.q.trim()
+    ? `<div class="stack">${busca(H)}</div>`
+    : `<div class="chips" id="numtabs" style="padding-top:4px">${TABS.map(([k, l]) => H.chip(l, st.tab === k, `data-tab="${k}"`)).join("")}</div><div class="stack">${({ consumo, adega, viagens, tempo, preco, origens }[st.tab](H))}</div>`;
+  if (H.typing(root) && root.querySelector("#numBody")) root.querySelector("#numBody").innerHTML = body;
+  else {
+    root.innerHTML = `${H.searchBox(st.q, "Buscar no histórico: vinho, uva, ano, onde, com quem…")}<div id="numBody">${body}</div>`;
+    H.liveSearch(root.querySelector(".search input"), (v) => { st.q = v; st.all = false; H.rerender(); });
+  }
+  root.querySelector("#numMore")?.addEventListener("click", () => { st.all = true; H.rerender(); });
   root.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { st.tab = b.dataset.tab; H.rerender(); window.scrollTo(0, 0); });
   root.querySelectorAll("[data-period]").forEach((b) => b.onclick = () => { st.period = b.dataset.period; H.rerender(); });
   root.querySelectorAll("[data-id]").forEach((b) => { if (b.dataset.id) b.addEventListener("click", () => H.openWine(H.S.wines.find((w) => w.id === b.dataset.id))); });

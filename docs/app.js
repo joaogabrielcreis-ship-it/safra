@@ -266,7 +266,21 @@ function chip(label, pressed, attrs = "", dot) {
 const bottleIcon = (w) => `<span class="bottle${LIGHT_KINDS.has(w.k) ? " light" : ""}" style="background:${kindColor(w.k)}"><svg viewBox="0 0 16 30"><path d="M6 1h4v7c0 1.5 4 3 4 7v12.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 27.5V15c0-4 4-5.5 4-7z"/></svg></span>`;
 const searchBox = (val, ph) => `<div class="search glass"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
   <input type="search" value="${esc(val)}" placeholder="${esc(ph)}" autocomplete="off" enterkeyhint="search"></div>`;
-const matches = (w, q) => !q || norm([w.n, w.w, w.c, PT[w.c], w.s, ...(w.g || []), ...(w.reg || []), ...(w.pos || []), w.k, S.tripBy.get(w.t)?.n, w.ven, ...(w.ppl || [])].join(" ")).includes(norm(q));
+// procura em qualquer dado do vinho; com várias palavras, todas precisam aparecer ("malbec 2024 joão")
+const hay = (w) => norm([w.n, w.w, w.c, PT[w.c], w.s, ...(w.g || []), ...(w.reg || []), ...(w.pos || []), w.k, w.nat && "natural",
+  S.tripBy.get(w.t)?.n, w.ven, ...(w.ppl || []), w.com, w.nota && w.nota.replace(/⭐️ ?/g, "★"), w.bought,
+  w.had, w.had && fmtDate(w.had), w.had && MESES[+w.had.slice(5, 7) - 1], w.tag === "Had" ? "bebido bebi" : "adega",
+  w.v != null && `R$${Math.round(w.v)} ${Math.round(w.v)}`, w.viv != null && `vivino ${w.viv}`].filter(Boolean).join(" "));
+const matches = (w, q) => { const t = norm(q).split(/\s+/).filter(Boolean); if (!t.length) return true; const h = hay(w); return t.every((x) => h.includes(x)); };
+// campo de busca que não é recriado a cada letra (recriar o campo faz o iPhone "comer" letras e o corretor)
+function liveSearch(inp, onChange) {
+  let t = null, composing = false;
+  const fire = () => { clearTimeout(t); t = setTimeout(() => onChange(inp.value), 90); };
+  inp.addEventListener("compositionstart", () => { composing = true; });
+  inp.addEventListener("compositionend", () => { composing = false; fire(); });
+  inp.addEventListener("input", (e) => { if (!composing && !e.isComposing) fire(); });
+}
+const typing = (root) => { const i = $(".search input", root); return i && i === document.activeElement; };
 
 /* ================= ADEGA ================= */
 function renderAdega() {
@@ -298,7 +312,7 @@ function renderAdega() {
   const kinds = KIND_LIST.filter((k) => all.some((w) => w.k === k));
   const valor = all.reduce((s, w) => s + (w.v || 0) * nBottles(w), 0);
   const stTot = JAN_ORDER.map((st) => [st, cnt(st)]).filter(([, n]) => n);
-  root.innerHTML = `
+  const top = `
     ${f.q || f.kind || f.zone || f.status ? "" : `<div class="hero">
       <div class="big">${garrafas}</div><div class="lbl">garrafas em ${all.length} rótulos</div>
       <div class="statusbar">${stTot.map(([st, n]) => `<i style="width:${(n / garrafas) * 100}%;background:var(${ST_VAR[st]})"></i>`).join("")}</div>
@@ -309,14 +323,17 @@ function renderAdega() {
         ${valor ? `<div><b>${brl(valor)}</b>na adega</div>` : ""}
       </div></div>`}
     ${f.q || f.kind || f.zone || f.status ? "" : completeCard()}
-    <div style="height:12px"></div>
-    ${searchBox(f.q, "Vinho, produtor, uva, país, vão, já bebidos…")}
+    <div style="height:12px"></div>`;
+  const body = `
     ${filterRow()}
     <div class="sect"><h2>${rows.length === all.length ? "Na adega" : "Resultado"}</h2><span>${rows.length} ${rows.length === 1 ? "rótulo" : "rótulos"}</span></div>
     ${rows.length ? `<div class="list">${rows.map((w) => wineRow(w)).join("")}</div>` : `<p class="empty">${hist.length ? "Nenhuma garrafa na adega com essa busca." : "Nada encontrado."}</p>`}
     ${histBlock}`;
-  const inp = $("input", root);
-  inp.addEventListener("input", () => { S.f.q = inp.value; S.histAll = false; const pos = inp.selectionStart; renderAdega(); const ni = $("#v-adega input"); ni.focus(); ni.setSelectionRange(pos, pos); });
+  if (typing(root) && $("#adTop", root)) { $("#adTop", root).innerHTML = top; $("#adBody", root).innerHTML = body; }
+  else {
+    root.innerHTML = `<div id="adTop">${top}</div>${searchBox(f.q, "Qualquer coisa: vinho, uva, ano, onde, com quem…")}<div id="adBody">${body}</div>`;
+    liveSearch($(".search input", root), (v) => { S.f.q = v; S.histAll = false; renderAdega(); });
+  }
   bindFilterRow(root);
   $("#complete", root)?.addEventListener("click", () => openComplete());
   $("#histMore", root)?.addEventListener("click", () => { S.histAll = true; renderAdega(); });
@@ -679,10 +696,11 @@ function renderMapa() {
   const legend = S.color === "tipo"
     ? KIND_LIST.map((k) => `<span><i style="background:${kindColor(k)}"></i>${k}</span>`).join("")
     : JAN_ORDER.map((s) => `<span><i style="background:var(${ST_VAR[s]})"></i>${JAN_LABEL[s]}</span>`).join("");
-  root.innerHTML = `
+  const head = `
     ${mvW ? `<div class="movebar"><span>${S.move.from ? `Movendo ${S.move.from}` : "Posicionando"}: ${esc(mvW.n.slice(0, 26))}${mvW.n.length > 26 ? "…" : ""}</span><button id="mvx">Cancelar</button></div>` : ""}
     <div class="seg glass">${Object.entries(ZONES).map(([k, v]) => `<button data-z="${k}" aria-pressed="${k === z}">${v.label}</button>`).join("")}</div>
-    ${searchBox(S.f.hl || "", "Destacar vinho, uva, país…")}
+    ${searchBox(S.f.hl || "", "Destacar vinho, uva, país…")}<div id="mpBody">`;
+  const body = `
     <div class="sect" style="margin-top:4px"><h2 style="font-size:15px">${Z.label}</h2><span>${used}/${codes.length} ocupados</span></div>
     ${rack}
     <div class="chips" style="margin-top:12px">${chip("Cor por tipo", S.color === "tipo", 'data-cm="tipo"')}${chip("Cor por quando abrir", S.color === "quando", 'data-cm="quando"')}</div>
@@ -691,13 +709,14 @@ function renderMapa() {
     ${semLugar ? `<div class="sect"><h2 style="font-size:15px">Sem posição</h2><span>${semLugar} garrafas</span></div>
       <div class="list">${cellar().filter(unplaced).map((w) => wineRow(w)).join("")}</div>
       <p class="note">Toque num vinho e em “Escolher posição”, ou toque num vão livre do desenho.</p>` : ""}`;
+  const live = typing(root) && $("#mpBody", root);
+  if (live) $("#mpBody", root).innerHTML = body; else root.innerHTML = head + body + "</div>";
 
   if (Z.profile) drawHex(root, z, occ);
   $("#mvx", root)?.addEventListener("click", () => { S.move = null; renderMapa(); });
   $$(".seg button", root).forEach((b) => b.onclick = () => { S.zone = b.dataset.z; renderMapa(); });
   $$("[data-cm]", root).forEach((b) => b.onclick = () => { S.color = b.dataset.cm; renderMapa(); });
-  const inp = $(".search input", root);
-  inp.addEventListener("input", () => { S.f.hl = inp.value; const p = inp.selectionStart; renderMapa(); const ni = $("#v-mapa .search input"); ni.focus(); ni.setSelectionRange(p, p); });
+  if (!live) liveSearch($(".search input", root), (v) => { S.f.hl = v; renderMapa(); });
   $$(".slot", root).forEach((b) => b.onclick = () => onSlot(b.dataset.code, occ));
   bindRows(root);
   if (S.flash) {
@@ -1078,7 +1097,7 @@ function routeOpen(href) {
 /* ================= NÚMEROS ================= */
 // os painéis do antigo dashboard ficam em stats.js; aqui só o que eles precisam do app
 const H = {
-  S, esc, pais, brl, fmtDate, kindColor, openSheet, nBottles, isCellar, wineRow, bindRows, openWine, chip, KIND_LIST, ST_VAR, JAN_LABEL, JAN_ORDER, PT, FLAG,
+  S, esc, pais, brl, fmtDate, kindColor, openSheet, matches, searchBox, liveSearch, typing, nBottles, isCellar, wineRow, bindRows, openWine, chip, KIND_LIST, ST_VAR, JAN_LABEL, JAN_ORDER, PT, FLAG,
   rerender: () => renderNum($("#v-num"), H),
   toAdega: (patch) => { Object.assign(S.f, { q: "", kind: null, status: null, zone: null }, patch); go("adega"); },
 };
