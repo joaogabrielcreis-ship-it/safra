@@ -266,7 +266,7 @@ function chip(label, pressed, attrs = "", dot) {
 const bottleIcon = (w) => `<span class="bottle${LIGHT_KINDS.has(w.k) ? " light" : ""}" style="background:${kindColor(w.k)}"><svg viewBox="0 0 16 30"><path d="M6 1h4v7c0 1.5 4 3 4 7v12.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 27.5V15c0-4 4-5.5 4-7z"/></svg></span>`;
 const searchBox = (val, ph) => `<div class="search glass"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
   <input type="search" value="${esc(val)}" placeholder="${esc(ph)}" autocomplete="off" enterkeyhint="search"></div>`;
-const matches = (w, q) => !q || norm([w.n, w.w, w.c, PT[w.c], w.s, ...(w.g || []), ...(w.reg || []), ...(w.pos || []), w.k, S.tripBy.get(w.t)?.n].join(" ")).includes(norm(q));
+const matches = (w, q) => !q || norm([w.n, w.w, w.c, PT[w.c], w.s, ...(w.g || []), ...(w.reg || []), ...(w.pos || []), w.k, S.tripBy.get(w.t)?.n, w.ven, ...(w.ppl || [])].join(" ")).includes(norm(q));
 
 /* ================= ADEGA ================= */
 function renderAdega() {
@@ -286,6 +286,13 @@ function renderAdega() {
     novo: (a, b) => (b.ct || "").localeCompare(a.ct || ""),
   };
   rows.sort(sorters[f.sort]);
+  // com busca, mostra também o que já foi bebido (mais recente primeiro)
+  const HIST_MAX = 40;
+  const hist = f.q ? S.wines.filter((w) => w.tag === "Had" && matches(w, f.q) && (!f.kind || w.k === f.kind))
+    .sort((a, b) => (b.had || "").localeCompare(a.had || "")) : [];
+  const histBlock = hist.length ? `<div class="sect"><h2>Já bebidos</h2><span>${hist.length} ${hist.length === 1 ? "registro" : "registros"}</span></div>
+    <div class="list">${hist.slice(0, S.histAll ? hist.length : HIST_MAX).map((w) => wineRow(w, { had: true })).join("")}</div>
+    ${hist.length > HIST_MAX && !S.histAll ? `<button class="btn" id="histMore" style="margin-top:10px;width:100%">Ver todos os ${hist.length}</button>` : ""}` : "";
   const garrafas = all.reduce((s, w) => s + nBottles(w), 0);
   const cnt = (st) => all.filter((w) => w.j?.status === st).reduce((s, w) => s + nBottles(w), 0);
   const kinds = KIND_LIST.filter((k) => all.some((w) => w.k === k));
@@ -303,14 +310,16 @@ function renderAdega() {
       </div></div>`}
     ${f.q || f.kind || f.zone || f.status ? "" : completeCard()}
     <div style="height:12px"></div>
-    ${searchBox(f.q, "Vinho, produtor, uva, país, vão…")}
+    ${searchBox(f.q, "Vinho, produtor, uva, país, vão, já bebidos…")}
     ${filterRow()}
     <div class="sect"><h2>${rows.length === all.length ? "Na adega" : "Resultado"}</h2><span>${rows.length} ${rows.length === 1 ? "rótulo" : "rótulos"}</span></div>
-    ${rows.length ? `<div class="list">${rows.map((w) => wineRow(w)).join("")}</div>` : `<p class="empty">Nada encontrado.</p>`}`;
+    ${rows.length ? `<div class="list">${rows.map((w) => wineRow(w)).join("")}</div>` : `<p class="empty">${hist.length ? "Nenhuma garrafa na adega com essa busca." : "Nada encontrado."}</p>`}
+    ${histBlock}`;
   const inp = $("input", root);
-  inp.addEventListener("input", () => { S.f.q = inp.value; const pos = inp.selectionStart; renderAdega(); const ni = $("#v-adega input"); ni.focus(); ni.setSelectionRange(pos, pos); });
+  inp.addEventListener("input", () => { S.f.q = inp.value; S.histAll = false; const pos = inp.selectionStart; renderAdega(); const ni = $("#v-adega input"); ni.focus(); ni.setSelectionRange(pos, pos); });
   bindFilterRow(root);
   $("#complete", root)?.addEventListener("click", () => openComplete());
+  $("#histMore", root)?.addEventListener("click", () => { S.histAll = true; renderAdega(); });
   bindRows(root);
 }
 
