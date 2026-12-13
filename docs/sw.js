@@ -1,6 +1,6 @@
 // Guarda o app no aparelho para abrir rápido e sem internet.
 // Os dados vêm de /api e nunca passam por este cache (o app guarda a última leitura sozinho).
-const VERSION = "safra-v12";
+const VERSION = "safra-v13";
 const SHELL = ["./", "index.html", "style.css", "app.js", "janela.js", "stats.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
@@ -12,9 +12,10 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.includes("/api/")) return;
-  // rede primeiro (pega versão nova), cache se estiver offline
+  // rede primeiro (pega versão nova), cache se estiver offline.
+  // "no-cache" confere com o GitHub Pages a cada vez: sem isso o navegador usa a cópia de até 10 min e a versão nova demora a aparecer
   e.respondWith(
-    fetch(e.request).then((res) => {
+    fetch(e.request, { cache: "no-cache" }).then((res) => {
       if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); }
       return res;
     }).catch(() => caches.match(e.request).then((r) => r || caches.match("index.html")))
