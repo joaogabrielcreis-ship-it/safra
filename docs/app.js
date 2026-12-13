@@ -962,6 +962,18 @@ function pickTonight(o) {
   }
   return out.sort((a, b) => b.sc - a.sc || urgencia(a.w.j) - urgencia(b.w.j)).slice(0, 3);
 }
+// sorteio: qualquer vinho da adega que respeite os filtros marcados, menos os que ainda são para guardar
+function luckyPool(o) {
+  const f = FOOD[o.food], b = BUDGET[o.budget];
+  return cellar().filter((w) => w.j?.status !== "guardar" && (!o.kind || w.k === o.kind)
+    && (!f || (f.kinds[w.k] || 0) >= 0) && (!b || w.v == null || b.ok(w.v)));
+}
+function sortear(o) {
+  const pool = luckyPool(o);
+  const outros = pool.length > 1 ? pool.filter((w) => w.id !== o.lucky) : pool;
+  o.lucky = outros.length ? outros[Math.floor(Math.random() * outros.length)].id : null;
+  o.luckyNone = !pool.length;
+}
 function tonightCard() {
   const o = S.tonight || (S.tonight = { kind: null, food: null, budget: null });
   const picks = pickTonight(o);
@@ -971,14 +983,28 @@ function tonightCard() {
     <div class="chips wrapchips" id="tf" style="margin-top:8px">${Object.entries(FOOD).map(([k, f]) => chip(f.l, o.food === k, `data-tf="${k}"`)).join("")}</div>
     <div class="chips wrapchips" id="tb" style="margin-top:8px">${Object.entries(BUDGET).map(([k, b]) => chip(b.l, o.budget === k, `data-tb="${k}"`)).join("")}</div>
     <div class="ranks" style="margin-top:10px">${picks.map((p, i) => `<button class="rank" data-id="${p.w.id}"><span class="n">${i + 1}</span><span style="min-width:0"><span class="t" style="display:block">${esc(p.w.n)}</span><span class="m" style="display:block;white-space:normal">${esc(p.why.slice(0, 2).join(" · ") || [p.w.k, pais(p.w.c)].filter(Boolean).join(" · "))}</span></span><span class="v">${p.w.pos[0] ? `<span class="code">${p.w.pos[0]}</span>` : "sem lugar"}${p.w.v ? `<small>${brl(p.w.v)}</small>` : ""}</span></button>`).join("") || `<p class="note">Nada com esses filtros.</p>`}</div>
+    ${luckyBlock(o)}
   </div>`;
+}
+function luckyBlock(o) {
+  const w = o.lucky && byId(o.lucky);
+  const ok = w && isCellar(w);
+  const res = ok ? `<div class="lucky"><p class="cap" style="margin:0 0 6px">Sorteado</p>
+      <button class="rank" data-lucky="${w.id}"><span class="n">🎲</span><span style="min-width:0"><span class="t" style="display:block">${esc(w.n)}</span><span class="m" style="display:block;white-space:normal">${esc([w.k, pais(w.c), w.s].filter(Boolean).join(" · "))}</span></span><span class="v">${w.pos[0] ? `<span class="code">${w.pos[0]}</span>` : "sem lugar"}${w.v ? `<small>${brl(w.v)}</small>` : ""}</span></button>
+      <div class="btnrow" style="margin-top:8px"><button class="btn primary" id="luckyDrink">Bebi esta</button><button class="btn" id="luckyAgain">🎲 De novo</button></div></div>`
+    : o.luckyNone ? `<p class="note">Nenhum vinho pronto com esses filtros para sortear.</p>` : "";
+  return `<div style="margin-top:12px">${ok ? "" : `<button class="btn" id="luckyGo" style="width:100%">🎲 Sortear um vinho</button>`}${res}</div>`;
 }
 function bindTonight(root, rerender) {
   const o = S.tonight;
   $$("[data-tk]", root).forEach((b) => b.onclick = () => { o.kind = b.dataset.tk || null; rerender(); });
   $$("[data-tf]", root).forEach((b) => b.onclick = () => { o.food = o.food === b.dataset.tf ? null : b.dataset.tf; rerender(); });
   $$("[data-tb]", root).forEach((b) => b.onclick = () => { o.budget = o.budget === b.dataset.tb ? null : b.dataset.tb; rerender(); });
-  $$(".tonight .rank", root).forEach((b) => b.onclick = () => openWine(byId(b.dataset.id)));
+  $$(".tonight .rank", root).forEach((b) => b.onclick = () => openWine(byId(b.dataset.id || b.dataset.lucky)));
+  const roll = () => { haptic(); sortear(o); rerender(); };
+  $("#luckyGo", root)?.addEventListener("click", roll);
+  $("#luckyAgain", root)?.addEventListener("click", roll);
+  $("#luckyDrink", root)?.addEventListener("click", () => openDrink(byId(o.lucky)));
 }
 
 /* ================= COMPLETAR DADOS / EDITAR ================= */
