@@ -24,8 +24,11 @@ const store = {
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const ZONES = {
   CLI: { label: "Climatizada", cols: 5, rows: 5, basket: 7 },
-  AMB: { label: "Ambiente", profile: [6, 6, 6, 6, 6, 5, 4, 3, 3, 2, 2, 1, 1] },
+  // top: colunas que têm um vão de apoio em cima do último tijolo (garrafa deitada entre os vizinhos, embaixo da tábua)
+  AMB: { label: "Ambiente", profile: [6, 6, 6, 6, 6, 5, 4, 3, 3, 2, 2, 1, 1], top: [0, 2] },
 };
+// vãos de apoio: aceitam garrafa, mas não entram na contagem nem nas sugestões (só cabem garrafas pequenas)
+const topCodes = (z) => (ZONES[z].top || []).map((c) => codeOf(z, c, ZONES[z].profile[c]));
 const codeOf = (z, c, r) => `${z}-${LETTERS[c]}${r + 1}`;
 function codesOf(z) {
   const Z = ZONES[z], out = [];
@@ -825,13 +828,18 @@ function drawHex(root, z, occ) {
   host.style.width = cols.style.width = cw + "px";
   const W = cw / (1 + 0.75 * (n - 1)), H = W * 0.8660254, GAP = 2.5;
   const off = (c) => (c % 2 ? H / 2 : 0);
-  const totalH = Math.max(...prof.map((h, c) => h * H + off(c)));
+  const tops = new Set(ZONES[z].top || []);
+  const totalH = Math.max(...prof.map((h, c) => (h + (tops.has(c) ? 1 : 0)) * H + off(c)));
   host.style.height = totalH + "px";
   let html = "";
   prof.forEach((h, c) => {
     for (let r = 0; r < h; r++) {
       const code = codeOf(z, c, r);
       html += slotHtml(code, occ.get(code), "hex", `width:${W - GAP}px;height:${H - GAP}px;left:${c * 0.75 * W + GAP / 2}px;top:${totalH - (r + 1) * H - off(c) + GAP / 2}px;`);
+    }
+    if (tops.has(c)) {
+      const code = codeOf(z, c, h), w2 = W * 0.82, h2 = H * 0.62;
+      html += slotHtml(code, occ.get(code), "apoio", `width:${w2}px;height:${h2}px;left:${c * 0.75 * W + (W - w2) / 2}px;top:${totalH - h * H - off(c) - h2 - 2}px;`);
     }
   });
   host.innerHTML = html;
