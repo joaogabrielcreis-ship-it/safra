@@ -339,7 +339,7 @@ button.barrow:active{opacity:.6}
 
 /* ---------- v14: microanimações ---------- */
 /* pílula deslizante */
-.tabbar,.seg{position:relative}
+.seg{position:relative}
 .glides > .glider{position:absolute;z-index:0;pointer-events:none;border-radius:999px;opacity:0}
 .tabbar > .glider{background:var(--fill)}
 .seg > .glider{background:var(--accent);box-shadow:0 3px 10px var(--accent-glow)}
