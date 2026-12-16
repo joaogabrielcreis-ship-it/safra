@@ -1226,7 +1226,9 @@ function drawScanResult(out, r) {
     ${r.demo ? `<p class="note">Modo demonstração: sem chave da IA no servidor local, entrou um vinho de exemplo.</p>` : ""}
     <div class="stack">${r.items.map((it, i) => {
       const w = byId(it.id);
-      const sug = w && it.action === "created" && unplaced(w) ? suggestSlot(w, taken) : null;
+      // todo vinho que ficou sem lugar pode ser posicionado daqui: sugestão (se houver) e escolha livre no mapa
+      const free = w ? unplaced(w) : 0;
+      const sug = free ? suggestSlot(w, taken) : null;
       if (sug) taken.push(sug.code);
       return `<div class="card result" data-i="${i}">
         <p class="eyebrow">${it.action === "added" ? `+${it.bottles} ${it.bottles > 1 ? "garrafas" : "garrafa"} num vinho que já estava na adega` : `${it.bottles > 1 ? `${it.bottles} garrafas` : "Novo"}`}</p>
@@ -1234,6 +1236,7 @@ function drawScanResult(out, r) {
         <p class="cap">${esc(w ? [w.w, w.s, pais(w.c), w.viv ? `Vivino ${String(w.viv).replace(".", ",")}` : ""].filter(Boolean).join(" · ") : "")}</p>
         <div class="btnrow">
           ${sug ? `<button class="btn primary small" data-place="${sug.code}" title="${esc(sug.why)}">Guardar em ${sug.code}</button>` : ""}
+          ${free ? `<button class="btn ${sug ? "" : "primary "}small" data-pick>${sug ? "Outro vão" : "Escolher posição"}</button>` : ""}
           <button class="btn small" data-see>Ver ficha</button>
           <button class="btn quiet small" data-undo>Desfazer</button>
         </div>${sug ? `<p class="note" style="margin:8px 2px 0">${esc(sug.why)}</p>` : ""}</div>`;
@@ -1242,6 +1245,7 @@ function drawScanResult(out, r) {
     const it = r.items[+card.dataset.i];
     $("[data-see]", card).onclick = () => openWine(byId(it.id));
     $("[data-undo]", card).onclick = async () => { card.style.opacity = .4; await undoOp(it.undo, it.action === "added" ? "Garrafas removidas" : "Cadastro desfeito"); card.remove(); };
+    $("[data-pick]", card)?.addEventListener("click", () => { const w = byId(it.id); if (w) { closeSheet(); startMove(w, null); } });
     const pl = $("[data-place]", card);
     if (pl) pl.onclick = async () => { pl.disabled = true; await savePositions([{ id: it.id, add: [pl.dataset.place] }], `${it.name.slice(0, 28)} em ${pl.dataset.place}`); pl.textContent = `Em ${pl.dataset.place}`; };
   });
