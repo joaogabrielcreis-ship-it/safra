@@ -385,3 +385,33 @@ button.barrow:active{opacity:.6}
   .sk,.reveal .hero,.reveal .list > *,.taca.slosh .wave{animation:none}
   .taca .liq,.btn,.btn.prog::after{transition:none}
 }
+
+/* ---------- v16 ---------- */
+/* atualizar: a seta vira ✓ com desfoque */
+#syncBtn svg{grid-area:1/1;transition:opacity .28s,filter .28s,transform .28s cubic-bezier(.3,1.4,.5,1)}
+#syncBtn .ok{opacity:0;filter:blur(5px);transform:scale(.5);color:var(--good)}
+#syncBtn.done .ok{opacity:1;filter:blur(0);transform:scale(1)}
+#syncBtn.done .main{opacity:0;filter:blur(5px);transform:scale(.5) rotate(-90deg)}
+
+/* pulso de confirmação */
+.wine.pulse{animation:pulseRow 1.2s ease-out both}
+@keyframes pulseRow{0%{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}70%{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}100%{background:transparent;box-shadow:inset 0 0 0 transparent}}
+.hero .big.pulse{animation:pulseBig .7s cubic-bezier(.3,1.5,.5,1)}
+@keyframes pulseBig{0%{transform:scale(1)}35%{transform:scale(1.12)}100%{transform:scale(1)}}
+.hero .big{transform-origin:left center}
+
+/* Bebi fora: detalhes recolhidos */
+details.more{border-radius:16px;background:var(--fill);padding:0 14px}
+details.more > summary{list-style:none;cursor:pointer;min-height:48px;display:flex;align-items:center;gap:8px;font-weight:600;color:var(--accent);flex-wrap:wrap}
+details.more > summary::-webkit-details-marker{display:none}
+details.more > summary::before{content:"+";font-size:20px;line-height:1;width:16px}
+details.more[open] > summary::before{content:"−"}
+details.more > summary span{font-weight:400;font-size:13px;color:var(--muted)}
+details.more[open]{padding-bottom:14px}
+
+/* + ao lado da barra, ao alcance do polegar */
+:root{--tw:min(calc(100vw - 104px),372px)}
+.tabbar{width:var(--tw);left:calc(50% - (var(--tw) + 76px) / 2);transform:none}
+.fab{position:fixed;z-index:30;width:68px;height:68px;left:calc(50% - (var(--tw) + 76px) / 2 + var(--tw) + 8px);bottom:max(14px,calc(var(--safe-b) - 6px))}
+.fab svg.i{width:28px;height:28px}
+@media (prefers-reduced-motion: reduce){#syncBtn svg,.wine.pulse,.hero .big.pulse{transition:none;animation:none}}

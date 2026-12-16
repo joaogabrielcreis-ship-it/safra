@@ -181,7 +181,12 @@ async function loadOptions() {
   try { S.opts = await api("options"); store.set(OPTS_KEY, S.opts); } catch {}
 }
 function setSync(state) {
-  const b = $("#syncBtn"); b.classList.toggle("busy", state === "busy"); b.classList.toggle("err", state === "err");
+  const b = $("#syncBtn");
+  // terminou de atualizar: a seta vira ✓ com desfoque por um instante
+  if (b.dataset.state === "busy" && state !== "busy" && state !== "err") {
+    b.classList.add("done"); clearTimeout(b._done); b._done = setTimeout(() => b.classList.remove("done"), 1500);
+  }
+  b.classList.toggle("busy", state === "busy"); b.classList.toggle("err", state === "err");
   b.dataset.state = state; syncLabel();
 }
 function syncText() {
@@ -295,12 +300,23 @@ function statusPill(w) {
   if (!j) return `<span class="pill st-none">sem safra</span>`;
   return `<span class="pill st-${j.status}"><i></i>${JAN_LABEL[j.status]}</span>`;
 }
+// pulso de confirmação: o vinho que acabou de mudar pisca quando a folha fecha
+function markPulse(id, hero = false) { S.pulse = { id, hero, t: null }; }
+function firePulse() {
+  const p = S.pulse; if (!p || p.t) return;
+  p.t = Date.now(); setTimeout(() => { if (S.pulse === p) S.pulse = null; }, 1400);
+  requestAnimationFrame(() => {
+    const els = [...$$(`.view:not([hidden]) .wine[data-id="${CSS.escape(String(p.id))}"]`), ...(p.hero ? $$(".view:not([hidden]) .hero .big") : [])];
+    els.forEach((el) => { el.classList.remove("pulse"); void el.offsetWidth; el.classList.add("pulse"); });
+  });
+}
+const pulseCls = (w) => { const p = S.pulse; return p?.t && p.id === w.id && Date.now() - p.t < 1200 ? ` pulse" style="animation-delay:-${Date.now() - p.t}ms` : ""; };
 function wineRow(w, opts = {}) {
   const meta = [w.w, w.s, pais(w.c)].filter(Boolean).join(" · ");
   const right = opts.had
     ? `${w.srv === "Taça" ? `<span class="pill srv">taça</span>` : ""}<span class="qty">${fmtDate(w.had)}</span>${w.nota ? `<span class="qty">${esc(w.nota.replace(/⭐️ ?/g, "★").replace(/ /g, ""))}</span>` : ""}`
     : `${statusPill(w)}<span class="qty">${nBottles(w) > 1 ? `${nBottles(w)}× ` : ""}${w.pos.length ? `<span class="code codes">${esc(w.pos[0])}${w.pos.length > 1 ? ` +${w.pos.length - 1}` : ""}</span>` : `<span class="codes">sem lugar</span>`}</span>`;
-  return `<button class="wine" data-id="${w.id}">
+  return `<button class="wine${pulseCls(w)}" data-id="${w.id}">
     ${bottleIcon(w)}
     <span><span class="nm">${esc(w.n)}</span><span class="meta">${esc(meta)}</span></span>
     <span class="side">${right}</span></button>`;
@@ -496,6 +512,7 @@ function closeSheet() {
   document.body.classList.remove("sheeted");
   document.body.style.overflow = "";
   setTimeout(() => { if (!sh.classList.contains("on")) { sh.hidden = true; bg.hidden = true; } }, 260);
+  setTimeout(firePulse, 180);
 }
 $("#sheetBg").addEventListener("click", closeSheet);
 // arrastar a folha para baixo fecha
@@ -620,6 +637,7 @@ function openDrink(w, ctxCode) {
       const body = { id: w.id, code, date: $("#dd", root).value, where: $("#dw", root).value.trim(), people: [...sel, ...extra], nota, comment: $("#dc", root).value.trim() };
       // a tela muda na hora; o Notion é gravado por trás (responder em menos de 400 ms)
       haptic();
+      markPulse(w.id, true);
       drankLocally(w, code, body);
       closeSheet();
       const queue = () => {
@@ -873,6 +891,7 @@ function renderFora(root) {
       <input id="fpx" list="fpl" placeholder="Outra pessoa…" style="margin-top:8px" autocomplete="off">
       <datalist id="fpl">${people.map((v) => `<option value="${esc(v)}">`).join("")}</datalist></div>
     ${starsField("fnt", "")}
+    <details class="more"><summary>Mais detalhes <span>produtor, safra, país, preço, uvas, comentário</span></summary>
     <div class="two">
       <div class="field"><label for="fwi">Produtor</label><input id="fwi" list="fwil" autocomplete="off"><datalist id="fwil">${wineries.map((v) => `<option value="${esc(v)}">`).join("")}</datalist></div>
       <div class="field"><label for="fs">Safra</label><input id="fs" type="number" inputmode="numeric" min="1900" max="2100"></div>
@@ -883,6 +902,7 @@ function renderFora(root) {
     </div>
     ${tagField("fg", "Uvas", grapes, "Malbec, Syrah…")}
     <div class="field"><label for="fcm">Comentário</label><textarea id="fcm" placeholder="Como estava, com o que comeu…"></textarea></div>
+    </details>
     <p class="err" id="ferr"></p>
     <button class="btn primary" type="submit">Registrar</button>
   </form>`;
@@ -1150,6 +1170,7 @@ function openEdit(w, { back, focus } = {}) {
         ...(fields.link != null && { link: fields.link }), ...(fields.comment != null && { com: fields.comment }), ...(fields.nota != null && { nota: fields.nota || null }),
       });
       if (isCellar(w)) w.j = janelaDe(w);
+      markPulse(w.id);
       render();
       back ? back() : openWine(w);
       try { await api("update", { id: w.id, fields }); toast("Gravado no Notion"); }
