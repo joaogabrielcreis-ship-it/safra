@@ -336,3 +336,52 @@ button.barrow:active{opacity:.6}
 .fgroup{margin:16px 4px 8px;font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 
 .pill.srv{background:color-mix(in oklch, var(--s5) 16%, transparent);color:var(--s5);font-size:11px;padding:2px 7px;margin-right:4px}
+
+/* ---------- v14: microanimações ---------- */
+/* pílula deslizante */
+.tabbar,.seg{position:relative}
+.glides > .glider{position:absolute;z-index:0;pointer-events:none;border-radius:999px;opacity:0}
+.tabbar > .glider{background:var(--fill)}
+.seg > .glider{background:var(--accent);box-shadow:0 3px 10px var(--accent-glow)}
+.glides > button{position:relative;z-index:1}
+.tabbar.glides button.on,.seg.glides button[aria-pressed="true"],.seg.glides button.on{background:transparent}
+.seg button{transition:color .2s}
+
+/* esqueleto que revela */
+.sk{display:block;background:linear-gradient(100deg,var(--fill) 30%,var(--fill2) 50%,var(--fill) 70%);background-size:300% 100%;animation:shim 1.3s linear infinite;border-radius:8px}
+.sk-hero{height:150px;border-radius:28px;margin-bottom:20px}
+.sk-sect{height:18px;width:38%;margin:0 4px 12px}
+.sk-ic{width:34px;height:44px;border-radius:10px}
+.sk-l1{height:14px;width:72%;margin-bottom:8px}.sk-l2{height:11px;width:46%}
+.sk-r{width:44px;height:20px;border-radius:10px}
+.skel .wine:nth-child(2n) .sk-l1{width:58%}.skel .wine:nth-child(3n) .sk-l2{width:62%}
+@keyframes shim{from{background-position:100% 0}to{background-position:0 0}}
+.reveal .hero,.reveal .list > *{-webkit-mask-image:linear-gradient(100deg,#000 38%,rgba(0,0,0,.35) 48%,transparent 58%);mask-image:linear-gradient(100deg,#000 38%,rgba(0,0,0,.35) 48%,transparent 58%);
+  -webkit-mask-size:300% 100%;mask-size:300% 100%;animation:wipe .75s cubic-bezier(.3,.7,.3,1) both}
+.reveal .list > :nth-child(2){animation-delay:.04s}.reveal .list > :nth-child(3){animation-delay:.08s}.reveal .list > :nth-child(4){animation-delay:.12s}
+.reveal .list > :nth-child(5){animation-delay:.16s}.reveal .list > :nth-child(6){animation-delay:.2s}.reveal .list > :nth-child(n+7){animation-delay:.24s}
+@keyframes wipe{from{-webkit-mask-position:100% 0;mask-position:100% 0}to{-webkit-mask-position:0 0;mask-position:0 0}}
+
+/* botão que vira barra */
+.btn{transition:height .32s cubic-bezier(.2,.9,.25,1),margin .32s cubic-bezier(.2,.9,.25,1),border-radius .32s,background .25s,color .2s,box-shadow .25s}
+.btn.prog{position:relative;overflow:hidden;height:10px;margin-block:calc((var(--h) - 10px) / 2);border-radius:5px;padding:0;background:var(--fill2);color:transparent;box-shadow:none}
+.btn.prog:disabled{opacity:1}
+.btn.prog::after{content:"";position:absolute;left:0;top:0;bottom:0;width:calc(var(--p) * 100%);background:var(--accent);border-radius:inherit;transition:width .25s ease-out}
+.btn.prog.ok{height:var(--h);margin-block:0;border-radius:calc(var(--h) / 2);background:var(--accent);color:var(--on-accent)}
+.btn.prog.ok::after{display:none}
+.pbar{height:6px;border-radius:3px;background:var(--fill2);margin-top:12px;overflow:hidden}
+.pbar i{display:block;height:100%;width:0;background:var(--accent);border-radius:inherit;transition:width .4s ease-out}
+
+/* taça que enche */
+.notarow{display:flex;gap:12px;align-items:center}
+.taca{flex:none;width:34px;height:51px;overflow:visible}
+.taca .glass{fill:none;stroke:var(--ink2);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.taca .wave{fill:var(--k-tinto)}
+.taca .liq{transition:transform .9s cubic-bezier(.3,1.45,.5,1)}
+.taca.slosh .wave{animation:slosh 1.2s ease-out}
+@keyframes slosh{0%{transform:translate(0,0)}14%{transform:translate(-7px,-1.6px)}34%{transform:translate(5px,1.2px)}54%{transform:translate(-3px,-.6px)}74%{transform:translate(1.5px,.3px)}100%{transform:translate(0,0)}}
+
+@media (prefers-reduced-motion: reduce){
+  .sk,.reveal .hero,.reveal .list > *,.taca.slosh .wave{animation:none}
+  .taca .liq,.btn,.btn.prog::after{transition:none}
+}

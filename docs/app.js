@@ -48,6 +48,25 @@ const FLAG = { Argentina: "🇦🇷", Spain: "🇪🇸", Portugal: "🇵🇹", F
   "South Africa": "🇿🇦", Austria: "🇦🇹", Uruguay: "🇺🇾", Israel: "🇮🇱", Greece: "🇬🇷", Slovenia: "🇸🇮", Romania: "🇷🇴", Moldova: "🇲🇩", Peru: "🇵🇪", Croatia: "🇭🇷",
   "New Zealand": "🇳🇿", Mexico: "🇲🇽", "Czech Republic": "🇨🇿", Slovakia: "🇸🇰", Australia: "🇦🇺", Hungary: "🇭🇺", Georgia: "🇬🇪", Lebanon: "🇱🇧", Turkey: "🇹🇷",
   Switzerland: "🇨🇭", Albania: "🇦🇱", Montenegro: "🇲🇪", "Bosnia and Herzegovina": "🇧🇦", Serbia: "🇷🇸", "North Macedonia": "🇲🇰", Bulgaria: "🇧🇬", Japan: "🇯🇵", Canada: "🇨🇦" };
+const notaNum = (v) => { const x = NOTAS.find(([n]) => n === v); return x ? parseFloat(x[1].replace("½", ".5")) : 0; };
+// taça que enche até a nota, balança e assenta
+const tacaY = (n) => (30 - 23 * (n / 5)).toFixed(1);
+function starsField(id, nota) {
+  return `<div class="field"><label>Nota</label><div class="notarow">
+    <svg class="taca" viewBox="0 0 40 60" aria-hidden="true"><defs><clipPath id="tc-${id}"><path d="M9.6 5.6h20.8c0 14.6-4.3 22.2-10.4 22.2S9.6 20.2 9.6 5.6z"/></clipPath></defs>
+      <g clip-path="url(#tc-${id})"><g class="liq" style="transform:translateY(${tacaY(notaNum(nota))}px)"><path class="wave" d="M-30 0q5-2 10 0t10 0t10 0t10 0t10 0t10 0t10 0t10 0t10 0V40H-30z"/></g></g>
+      <path class="glass" d="M9 5h22c0 15-4.5 23.5-11 23.5S9 20 9 5zM20 28.5V52M12.5 53.5h15"/></svg>
+    <div class="stars" id="${id}">${NOTAS.map(([v, l]) => `<button type="button" data-n="${v}" aria-pressed="${v === nota}">${l}★</button>`).join("")}</div></div></div>`;
+}
+function bindStars(root, id, nota, onChange) {
+  const box = $("#" + id, root), taca = box.parentElement.querySelector(".taca");
+  $$("button", box).forEach((b) => b.onclick = () => {
+    nota = nota === b.dataset.n ? "" : b.dataset.n; onChange(nota);
+    $$("button", box).forEach((x) => x.setAttribute("aria-pressed", x.dataset.n === nota));
+    $(".liq", taca).style.transform = `translateY(${tacaY(notaNum(nota))}px)`;
+    taca.classList.remove("slosh"); void taca.getBBox(); taca.classList.add("slosh");
+  });
+}
 const NOTAS = [["⭐️ ⭐️ ⭐️ ⭐️ ⭐️", "5"], ["⭐️ ⭐️ ⭐️ ⭐️½", "4½"], ["⭐️ ⭐️ ⭐️ ⭐️", "4"], ["⭐️ ⭐️ ⭐️½", "3½"], ["⭐️ ⭐️ ⭐️", "3"], ["⭐️ ⭐️", "2"], ["⭐️", "1"]];
 const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 
@@ -227,6 +246,35 @@ function go(v, opts = {}) {
   if (!opts.keepScroll) window.scrollTo(0, 0);
 }
 $$(".tabbar button").forEach((b) => b.addEventListener("click", () => { if (b.dataset.v !== "mapa") S.move = null; go(b.dataset.v); }));
+
+// pílula deslizante: um fundo só que escorrega até a opção escolhida (barra de abas e segmentos).
+// A borda da frente vai primeiro e a de trás alcança. Lembra a posição por grupo, então desliza
+// mesmo quando o segmento é redesenhado.
+const glideMem = new Map();
+const glideKey = (c) => c.classList.contains("tabbar") ? "tabbar" : [...c.children].map((b) => Object.values(b.dataset || {}).join()).join("|");
+function glide(c) {
+  const on = c.querySelector(':scope > button.on, :scope > button[aria-pressed="true"]');
+  let g = c.querySelector(":scope > .glider");
+  if (!on || !on.offsetWidth) { if (g) g.style.opacity = 0; return; }
+  if (!g) { g = document.createElement("i"); g.className = "glider"; g.setAttribute("aria-hidden", "true"); c.prepend(g); c.classList.add("glides"); }
+  const pos = { l: on.offsetLeft, r: c.clientWidth - on.offsetLeft - on.offsetWidth, t: on.offsetTop, h: on.offsetHeight };
+  const key = glideKey(c), cur = c._glide, prev = cur || glideMem.get(key);
+  glideMem.set(key, pos);
+  if (cur && cur.l === pos.l && cur.r === pos.r && cur.h === pos.h) return;
+  c._glide = pos;
+  const put = (q) => Object.assign(g.style, { left: q.l + "px", right: q.r + "px", top: q.t + "px", height: q.h + "px", opacity: 1 });
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!prev || calm || (prev.l === pos.l && prev.r === pos.r)) { g.style.transition = "none"; put(pos); return; }
+  g.style.transition = "none"; put(prev); void g.offsetWidth;
+  const fast = ".26s cubic-bezier(.3,.9,.3,1)", slow = ".42s cubic-bezier(.3,.9,.3,1) .05s";
+  g.style.transition = pos.l > prev.l ? `right ${fast}, left ${slow}` : `left ${fast}, right ${slow}`;
+  put(pos);
+}
+let glideRaf = 0;
+const glideAll = () => { cancelAnimationFrame(glideRaf); glideRaf = requestAnimationFrame(() => $$(".tabbar, .seg").forEach(glide)); };
+new MutationObserver(glideAll).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "aria-pressed", "hidden"] });
+window.addEventListener("resize", () => { $$(".tabbar, .seg").forEach((c) => (c._glide = null)); glideMem.clear(); glideAll(); });
+glideAll();
 $("#syncBtn").addEventListener("click", () => refresh());
 $("#newBtn").addEventListener("click", () => { haptic(); openNovo(); });
 $("#bellBtn").addEventListener("click", openNotify);
@@ -283,10 +331,19 @@ function liveSearch(inp, onChange) {
 const typing = (root) => { const i = $(".search input", root); return i && i === document.activeElement; };
 
 /* ================= ADEGA ================= */
+// esqueleto enquanto a adega não chega; quando chega, o brilho "varre" e revela os vinhos de verdade
+const skeleton = () => `<div class="skel" aria-label="Carregando a adega…"><div class="sk sk-hero"></div><div class="sk sk-sect"></div>
+  <div class="list">${Array.from({ length: 7 }, () => `<div class="wine"><i class="sk sk-ic"></i><span><i class="sk sk-l1"></i><i class="sk sk-l2"></i></span><i class="sk sk-r"></i></div>`).join("")}</div></div>`;
+function revealAfterSkeleton(root) {
+  if (!S.skel) return;
+  S.skel = false;
+  root.classList.add("reveal");
+  setTimeout(() => root.classList.remove("reveal"), 1400);
+}
 function renderAdega() {
   const root = $("#v-adega");
   const all = cellar();
-  if (!S.wines.length) { root.innerHTML = `<p class="empty">Carregando a adega…</p>`; return; }
+  if (!S.wines.length) { root.innerHTML = skeleton(); S.skel = true; return; }
   const f = S.f;
   let rows = all.filter((w) => matches(w, f.q)
     && (!f.kind || w.k === f.kind)
@@ -331,7 +388,7 @@ function renderAdega() {
     ${histBlock}`;
   if (typing(root) && $("#adTop", root)) { $("#adTop", root).innerHTML = top; $("#adBody", root).innerHTML = body; }
   else {
-    root.innerHTML = `<div id="adTop">${top}</div>${searchBox(f.q, "Qualquer coisa: vinho, uva, ano, onde, com quem…")}<div id="adBody">${body}</div>`;
+    root.innerHTML = `<div id="adTop">${top}</div>${searchBox(f.q, "Qualquer coisa: vinho, uva, ano, onde, com quem…")}<div id="adBody">${body}</div>`; revealAfterSkeleton(root);
     liveSearch($(".search input", root), (v) => { S.f.q = v; S.histAll = false; renderAdega(); });
   }
   bindFilterRow(root);
@@ -547,14 +604,14 @@ function openDrink(w, ctxCode) {
         <input id="dpx" list="dpl" placeholder="Outra pessoa…" style="margin-top:8px" autocomplete="off">
         <datalist id="dpl">${people.map((v) => `<option value="${esc(v)}">`).join("")}</datalist>
       </div>
-      <div class="field"><label>Nota</label><div class="stars" id="dn">${NOTAS.map(([v, l]) => `<button type="button" data-n="${v}" aria-pressed="false">${l}★</button>`).join("")}</div></div>
+      ${starsField("dn", "")}
       <div class="field"><label for="dc">Comentário</label><textarea id="dc" placeholder="Como estava, com o que comeu…"></textarea></div>
       <p class="err" id="derr"></p>
       <div class="btnrow"><button class="btn" type="button" id="dx">Cancelar</button><button class="btn primary" type="submit">Registrar</button></div>
     </form>`, (root) => {
     $$("#dcode .chip", root).forEach((b) => b.onclick = () => { code = b.dataset.c; $$("#dcode .chip", root).forEach((x) => x.setAttribute("aria-pressed", x === b)); });
     $$("#dp .chip", root).forEach((b) => b.onclick = () => { const p = b.dataset.p; sel.has(p) ? sel.delete(p) : sel.add(p); b.setAttribute("aria-pressed", sel.has(p)); });
-    $$("#dn button", root).forEach((b) => b.onclick = () => { nota = nota === b.dataset.n ? "" : b.dataset.n; $$("#dn button", root).forEach((x) => x.setAttribute("aria-pressed", x.dataset.n === nota)); });
+    bindStars(root, "dn", nota, (n) => (nota = n));
     $("#dx", root).onclick = () => openWine(w, ctxCode);
     $("#df", root).addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -582,6 +639,22 @@ function openDrink(w, ctxCode) {
       }
     });
   });
+}
+
+// botão que vira barra de progresso enquanto grava; no fim volta a ser botão com ✓
+function progressBtn(btn) {
+  const label = btn.innerHTML;
+  btn.style.setProperty("--h", btn.offsetHeight + "px");
+  btn.style.setProperty("--p", 0);
+  btn.disabled = true; btn.classList.add("prog");
+  let p = 0; const t = setInterval(() => { p += (0.92 - p) * 0.06; btn.style.setProperty("--p", p.toFixed(3)); }, 120);
+  return {
+    done(text = "Gravado") {
+      clearInterval(t); btn.style.setProperty("--p", 1);
+      return new Promise((ok) => setTimeout(() => { btn.classList.add("ok"); btn.innerHTML = `✓ ${text}`; haptic(); setTimeout(ok, 550); }, 260));
+    },
+    fail() { clearInterval(t); btn.classList.remove("prog", "ok"); btn.style.removeProperty("--p"); btn.innerHTML = label; btn.disabled = false; },
+  };
 }
 
 // aplica na tela o "bebi" que ficou na fila, para a adega não mostrar a garrafa que já saiu
@@ -799,7 +872,7 @@ function renderFora(root) {
       <div class="tagpick" id="fp">${topPeople.map((p) => chip(p, false, `type="button" data-p="${esc(p)}"`)).join("")}</div>
       <input id="fpx" list="fpl" placeholder="Outra pessoa…" style="margin-top:8px" autocomplete="off">
       <datalist id="fpl">${people.map((v) => `<option value="${esc(v)}">`).join("")}</datalist></div>
-    <div class="field"><label>Nota</label><div class="stars" id="fnt">${NOTAS.map(([v, l]) => `<button type="button" data-n="${v}" aria-pressed="false">${l}★</button>`).join("")}</div></div>
+    ${starsField("fnt", "")}
     <div class="two">
       <div class="field"><label for="fwi">Produtor</label><input id="fwi" list="fwil" autocomplete="off"><datalist id="fwil">${wineries.map((v) => `<option value="${esc(v)}">`).join("")}</datalist></div>
       <div class="field"><label for="fs">Safra</label><input id="fs" type="number" inputmode="numeric" min="1900" max="2100"></div>
@@ -817,10 +890,10 @@ function renderFora(root) {
   $$("#fsv .chip", root).forEach((b) => b.onclick = () => { serving = b.dataset.s; $$("#fsv .chip", root).forEach((x) => x.setAttribute("aria-pressed", x === b)); $("#fvl", root).textContent = serving === "Taça" ? "Preço da taça R$" : "Preço da garrafa R$"; });
   $$("#fk .chip", root).forEach((b) => b.onclick = () => { kind = kind === b.dataset.k ? null : b.dataset.k; $$("#fk .chip", root).forEach((x) => x.setAttribute("aria-pressed", x.dataset.k === kind)); });
   $$("#fp .chip", root).forEach((b) => b.onclick = () => { const p = b.dataset.p; sel.has(p) ? sel.delete(p) : sel.add(p); b.setAttribute("aria-pressed", sel.has(p)); });
-  $$("#fnt button", root).forEach((b) => b.onclick = () => { nota = nota === b.dataset.n ? "" : b.dataset.n; $$("#fnt button", root).forEach((x) => x.setAttribute("aria-pressed", x.dataset.n === nota)); });
+  bindStars(root, "fnt", nota, (n) => (nota = n));
   $("#ff", root).addEventListener("submit", async (e) => {
     e.preventDefault(); haptic();
-    const btn = e.submitter; btn.disabled = true; btn.textContent = "Gravando…"; $("#ferr", root).textContent = "";
+    const pb = progressBtn(e.submitter); $("#ferr", root).textContent = "";
     const v = (id) => $("#" + id, root)?.value.trim() || "";
     const extra = v("fpx").split(",").map((x) => x.trim()).filter(Boolean);
     const body = {
@@ -829,11 +902,12 @@ function renderFora(root) {
     };
     try {
       const r = await api("wine", body);
+      await pb.done("Registrado");
       foraEl = null; novoModo = "adega";
       closeSheet();
       toast(serving === "Taça" ? "Taça registrada no Notion. Saúde!" : "Garrafa registrada no Notion. Saúde!", false, { label: "Desfazer", fn: () => undoOp(r.undo, "Registro desfeito") });
       refresh(true);
-    } catch (err) { $("#ferr", root).textContent = err.message; btn.disabled = false; btn.textContent = "Registrar"; }
+    } catch (err) { $("#ferr", root).textContent = err.message; pb.fail(); }
   });
 }
 function renderNovo(root) {
@@ -893,7 +967,7 @@ function renderNovo(root) {
   $("#nnat", root).onclick = (e) => { natural = !natural; e.currentTarget.setAttribute("aria-pressed", natural); };
   $("#nf", root).addEventListener("submit", async (e) => {
     e.preventDefault();
-    const btn = e.submitter; btn.disabled = true; btn.textContent = "Gravando…"; $("#nerr", root).textContent = "";
+    const pb = progressBtn(e.submitter); $("#nerr", root).textContent = "";
     const v = (id) => $("#" + id, root)?.value.trim() || "";
     const body = {
       name: v("nn"), winery: v("nw"), country: v("nc"), safra: v("ns"),
@@ -903,14 +977,14 @@ function renderNovo(root) {
     };
     try {
       const r = await api("wine", body);
-      haptic();
+      await pb.done("Cadastrado");
       novoEl = null;
       toast("Garrafa cadastrada no Notion", false, { label: "Desfazer", fn: () => undoOp(r.undo, "Cadastro desfeito") });
       await refresh(true);
       go("adega");
       const w = byId(r.id); if (w) openWine(w);
     } catch (err) {
-      $("#nerr", root).textContent = err.message; btn.disabled = false; btn.textContent = "Cadastrar no Notion";
+      $("#nerr", root).textContent = err.message; pb.fail();
     }
   });
 }
@@ -1043,7 +1117,7 @@ function openEdit(w, { back, focus } = {}) {
   const orig = { name: w.n, winery: w.w || "", country: w.c || "", safra: w.s || "", value: w.v ?? "", vivino: w.viv ?? "", abv: w.abv ?? "", grapes: (w.g || []).join(", "), region: (w.reg || []).join(", "), link: w.link || "", comment: w.com || "" };
   openSheet(`<p class="eyebrow">${isHad ? "Bebido" : "Na adega"}</p><h2>${esc(w.n)}</h2><p class="sub">Só o que você mudar vai para o Notion.</p>
     <form class="form" id="ef">
-      ${isHad ? `<div class="field"><label>Nota</label><div class="stars" id="en">${NOTAS.map(([v, l]) => `<button type="button" data-n="${v}" aria-pressed="${v === nota}">${l}★</button>`).join("")}</div></div>` : ""}
+      ${isHad ? starsField("en", nota) : ""}
       <div class="field"><label for="e-name">Nome</label><input id="e-name" value="${esc(orig.name)}"></div>
       <div class="two"><div class="field"><label for="e-value">Preço R$</label><input id="e-value" type="number" inputmode="decimal" step="0.01" value="${esc(orig.value)}"></div>
         <div class="field"><label for="e-safra">Safra</label><input id="e-safra" inputmode="numeric" value="${esc(orig.safra)}"></div></div>
@@ -1058,7 +1132,7 @@ function openEdit(w, { back, focus } = {}) {
       <p class="err" id="eerr"></p>
       <div class="btnrow"><button class="btn" type="button" id="ex">Voltar</button><button class="btn primary" type="submit">Salvar</button></div>
     </form>`, (root) => {
-    $$("#en button", root).forEach((b) => b.onclick = () => { nota = nota === b.dataset.n ? "" : b.dataset.n; $$("#en button", root).forEach((x) => x.setAttribute("aria-pressed", x.dataset.n === nota)); });
+    if ($("#en", root)) bindStars(root, "en", nota, (n) => (nota = n));
     $("#ex", root).onclick = () => (back ? back() : openWine(w));
     if (focus && focus !== "nota") $(`#e-${focus}`, root)?.focus();
     $("#ef", root).addEventListener("submit", async (e) => {
@@ -1109,14 +1183,18 @@ function bindScan(root) {
     if (!files.length) return;
     const out = $("#scanOut", root);
     if (!navigator.onLine) { toast("O cadastro por foto precisa de internet.", true); return; }
-    out.innerHTML = `<div class="card scanning"><div class="thumbs">${files.map(() => `<i></i>`).join("")}</div><p><span class="spin"></span> Lendo ${files.length === 1 ? "o rótulo" : `${files.length} fotos`} e buscando no Vivino… pode levar até um minuto.</p></div>`;
+    out.innerHTML = `<div class="card scanning"><div class="thumbs">${files.map(() => `<i></i>`).join("")}</div><p><span class="spin"></span> Lendo ${files.length === 1 ? "o rótulo" : `${files.length} fotos`} e buscando no Vivino… pode levar até um minuto.</p><div class="pbar"><i></i></div></div>`;
+    const bar = $(".pbar i", out); let p = 0;
+    const tick = setInterval(() => { p += (0.92 - p) * (0.025 / files.length ** 0.5); bar.style.width = (p * 100).toFixed(1) + "%"; }, 200);
     try {
       const images = await Promise.all(files.map(shrink));
       $$(".thumbs i", out).forEach((el, i) => (el.style.backgroundImage = `url(${images[i]})`));
       const r = await api("scan", { images });
+      clearInterval(tick); bar.style.width = "100%";
       await refresh(true);
       drawScanResult(out, r);
     } catch (e) {
+      clearInterval(tick);
       out.innerHTML = `<div class="card"><p class="err" style="margin:0">${esc(e.message)}</p></div>`;
     }
   });
