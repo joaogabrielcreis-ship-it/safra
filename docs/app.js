@@ -829,7 +829,7 @@ function drawHex(root, z, occ) {
   const W = cw / (1 + 0.75 * (n - 1)), H = W * 0.8660254, GAP = 2.5;
   const off = (c) => (c % 2 ? H / 2 : 0);
   const tops = new Set(ZONES[z].top || []);
-  const totalH = Math.max(...prof.map((h, c) => (h + (tops.has(c) ? 1 : 0)) * H + off(c)));
+  const totalH = Math.max(...prof.map((h, c) => (h + (tops.has(c) ? 0.5 : 0)) * H + off(c)));
   host.style.height = totalH + "px";
   let html = "";
   prof.forEach((h, c) => {
@@ -838,8 +838,9 @@ function drawHex(root, z, occ) {
       html += slotHtml(code, occ.get(code), "hex", `width:${W - GAP}px;height:${H - GAP}px;left:${c * 0.75 * W + GAP / 2}px;top:${totalH - (r + 1) * H - off(c) + GAP / 2}px;`);
     }
     if (tops.has(c)) {
-      const code = codeOf(z, c, h), w2 = W * 0.82, h2 = H * 0.62;
-      html += slotHtml(code, occ.get(code), "apoio", `width:${w2}px;height:${h2}px;left:${c * 0.75 * W + (W - w2) / 2}px;top:${totalH - h * H - off(c) - h2 - 2}px;`);
+      // meio favo: a metade de baixo de um hexágono, encaixada no vale entre os vizinhos
+      const code = codeOf(z, c, h);
+      html += slotHtml(code, occ.get(code), "apoio", `width:${W - GAP}px;height:${H / 2 - GAP}px;left:${c * 0.75 * W + GAP / 2}px;top:${totalH - h * H - off(c) - H / 2 + GAP / 2}px;`);
     }
   });
   host.innerHTML = html;

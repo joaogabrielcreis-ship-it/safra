@@ -417,8 +417,7 @@ details.more[open]{padding-bottom:14px}
 @media (prefers-reduced-motion: reduce){#syncBtn svg,.wine.pulse,.hero .big.pulse{transition:none;animation:none}}
 
 /* ---------- v18: vão de apoio em cima do último tijolo ---------- */
-.slot.apoio{position:absolute;min-height:0;padding:0;border-radius:999px;display:flex;align-items:center;justify-content:center;border:1.5px dashed var(--fill2);background:transparent}
-.slot.apoio.full{border:none}
-.slot.apoio.target{border:2px dashed var(--accent);background:var(--accent-soft)}
+.slot.apoio{position:absolute;min-height:0;padding:0;border:none;border-radius:0;display:flex;align-items:center;justify-content:center;clip-path:polygon(0 0,100% 0,75% 100%,25% 100%);background:repeating-linear-gradient(135deg,var(--fill2) 0 3px,var(--fill) 3px 7px)}
+.slot.apoio.target{background:var(--accent-soft)}
 .slot.apoio .c{font-size:8px}
 .slot.apoio .w{display:none}
