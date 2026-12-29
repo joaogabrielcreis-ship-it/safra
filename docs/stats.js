@@ -73,7 +73,7 @@ function consumo(H) {
   const wd = [1, 2, 3, 4, 5, 6, 0].map((i) => ({ l: WEEK[i], v: had.filter((w) => new Date(w.had + "T12:00").getDay() === i).length }));
   const kinds = H.KIND_LIST.filter((k) => allHad.some((w) => w.k === k));
   return `
-    <div class="chips">${PERIODS.map(([k, l]) => H.chip(l, st.period === k, `data-period="${k}"`)).join("")}</div>
+    <div class="seg glass" style="margin:0">${PERIODS.map(([k, l]) => `<button data-period="${k}" aria-pressed="${st.period === k}">${l}</button>`).join("")}</div>
     <div class="stats">
       ${stat(int(garr.length), "garrafas abertas", `${one(garr.length / weeks)} por semana${tacas.length ? ` · ${int(tacas.length)} ${tacas.length === 1 ? "taça" : "taças"} fora` : ""}`)}
       ${stat(precos.length ? brl(median(precos)) : "—", "preço mediano", precos.length ? `${int(precos.length)} com preço` : "")}
@@ -97,8 +97,7 @@ function consumo(H) {
     ${card("Onde", "", bars(countBy(had, (w) => w.ven).slice(0, 6).map(([l, v]) => ({ l, v })), { color: "var(--s4)" }, esc))}
     ${card("Dia da semana", "", cols(wd, { color: "var(--s2)" }))}
     ${card("Países", "", bars(countBy(had, (w) => w.c).slice(0, 8).map(([l, v]) => ({ l: pais(l), v })), { color: "var(--s3)" }, esc))}
-    <div class="sect"><h2>Últimos abertos</h2><span>${int(allHad.length)} no total</span></div>
-    <div class="list">${allHad.sort((a, b) => b.had.localeCompare(a.had)).slice(0, 15).map((w) => H.wineRow(w, { had: true })).join("")}</div>`;
+    <button class="btn" id="verBebidos" style="width:100%">Ver os ${int(allHad.length)} já bebidos</button>`;
 }
 
 function adega(H) {
@@ -259,9 +258,13 @@ export function renderNum(root, H) {
     : `<div class="chips" id="numtabs" style="padding-top:4px">${TABS.map(([k, l]) => H.chip(l, st.tab === k, `data-tab="${k}"`)).join("")}</div><div class="stack">${({ consumo, adega, viagens, tempo, preco, origens }[st.tab](H))}</div>`;
   if (H.typing(root) && root.querySelector("#numBody")) root.querySelector("#numBody").innerHTML = body;
   else {
-    root.innerHTML = `${H.searchBox(st.q, "Buscar no histórico: vinho, uva, ano, onde, com quem…")}<div id="numBody">${body}</div>`;
+    root.innerHTML = `${H.searchBox(st.q, "Buscar na adega e nos bebidos…")}<div id="numBody">${body}</div>`;
     H.liveSearch(root.querySelector(".search input"), (v) => { st.q = v; st.all = false; H.rerender(); });
   }
+  // a aba escolhida pode estar no fim da fila: traz para a vista
+  const fila = root.querySelector("#numtabs"), on = fila?.querySelector('[aria-pressed="true"]');
+  if (on) fila.scrollLeft = on.offsetLeft - fila.offsetLeft - (fila.clientWidth - on.offsetWidth) / 2;
+  root.querySelector("#verBebidos")?.addEventListener("click", () => H.toBebidos());
   root.querySelector("#numMore")?.addEventListener("click", () => { st.all = true; H.rerender(); });
   root.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { st.tab = b.dataset.tab; H.rerender(); window.scrollTo(0, 0); });
   root.querySelectorAll("[data-period]").forEach((b) => b.onclick = () => { st.period = b.dataset.period; H.rerender(); });

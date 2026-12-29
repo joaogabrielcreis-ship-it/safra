@@ -12,6 +12,7 @@ const S = {
   view: "adega",
   f: { q: "", kind: null, status: null, zone: null, sort: "urg" },
   zone: "CLI", color: "tipo", move: null, flash: null, abrirPor: "fase",
+  at: "cellar", hadN: 60, scroll: {},      // Adega: "cellar" ou "had" (já bebidos) · rolagem guardada de cada aba
 };
 const PIN_KEY = "cellar-pin", CACHE_KEY = "cellar-cache-v1", OPTS_KEY = "cellar-opts-v1";
 const store = {
@@ -38,9 +39,12 @@ function codesOf(z) {
   return out;
 }
 const KIND_VAR = { Tinto: "--k-tinto", Branco: "--k-branco", Laranja: "--k-laranja", "Rosé": "--k-rose", Espumante: "--k-espumante", Fortificado: "--k-fortificado" };
-const LIGHT_KINDS = new Set(["Branco", "Rosé", "Espumante"]);
+const LIGHT_KINDS = new Set(["Branco", "Rosé", "Espumante", "Laranja"]);   // fundo claro: texto escuro
 const KIND_LIST = ["Tinto", "Branco", "Laranja", "Rosé", "Espumante", "Fortificado"];
 const KIND_EN = { Tinto: "Red", Branco: "White", Laranja: "Orange", "Rosé": "Rosé", Espumante: "Sparkling", Fortificado: "Fortified" };
+// grupos do resumo da Adega: um toque filtra as duas fases juntas
+const ST_GROUP = { logo: ["passou", "ultimo"], espera: ["cedo", "guardar"] };
+const inStatus = (w, st) => !st || (ST_GROUP[st] || [st]).includes(w.j?.status);
 const ST_VAR = { passou: "--crit", ultimo: "--warn", ponto: "--good", cedo: "--soon", guardar: "--keep" };
 const PT = { Argentina: "Argentina", Spain: "Espanha", Portugal: "Portugal", France: "França", Brazil: "Brasil", Chile: "Chile", Italy: "Itália", "United States": "EUA",
   Germany: "Alemanha", China: "China", "South Africa": "África do Sul", Austria: "Áustria", Uruguay: "Uruguai", Israel: "Israel", Greece: "Grécia", Slovenia: "Eslovênia",
@@ -345,9 +349,8 @@ function syncText() {
   return "Notion " + (min < 1 ? "agora" : min < 60 ? `há ${min} min` : min < 1440 ? `há ${Math.round(min / 60)} h` : fmtDate(S.readAt));
 }
 function syncLabel() {
-  const garr = cellar().reduce((s, w) => s + nBottles(w), 0);
   const subs = {
-    adega: [garr ? garrafasTxt(garr) : "", syncText()],
+    adega: [syncText()],
     abrir: ["pela janela estimada de cada vinho"],
     mapa: ["toque num vão para ver ou mover"],
     num: ["o que entra, sai e fica"],
@@ -389,15 +392,30 @@ $("#loginForm").addEventListener("submit", async (e) => {
 /* ================= navegação ================= */
 const TITLES = { adega: "Adega", abrir: "Quando abrir", mapa: "Posições", num: "Números" };
 function go(v, opts = {}) {
+  if (S.view !== v) S.scroll[S.view] = window.scrollY;
   S.view = v;
   $$(".tabbar button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
   $$(".view").forEach((s) => (s.hidden = s.id !== "v-" + v));
   $("#viewTitle").textContent = TITLES[v];
   $("#bellBtn").hidden = v !== "adega";
   render();
-  if (!opts.keepScroll) window.scrollTo(0, 0);
+  // volta para onde a aba estava; o cabeçalho encolhe antes, senão a lista anda depois de rolar
+  const y = opts.top ? 0 : S.scroll[v] || 0;
+  $(".head").classList.toggle("scrolled", y > 8);
+  window.scrollTo(0, y);
 }
-$$(".tabbar button").forEach((b) => b.addEventListener("click", () => { if (b.dataset.v !== "mapa") S.move = null; go(b.dataset.v); }));
+$$(".tabbar button").forEach((b) => b.addEventListener("click", () => {
+  const v = b.dataset.v;
+  if (v === S.view) {                                       // tocar na aba aberta sobe ao topo
+    window.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    // se a rolagem suave não chegar (aparelho que não a faz), pula; quem já pôs o dedo na tela manda
+    let dedo = false; window.addEventListener("touchstart", () => { dedo = true; }, { once: true, passive: true });
+    setTimeout(() => { if (!dedo && S.view === v && window.scrollY > 0) window.scrollTo(0, 0); }, 700);
+    return;
+  }
+  if (v !== "mapa") S.move = null;
+  go(v);
+}));
 
 // pílula deslizante: um fundo só que escorrega até a opção escolhida (barra de abas e segmentos).
 // A borda da frente vai primeiro e a de trás alcança. Lembra a posição por grupo, então desliza
@@ -447,6 +465,20 @@ function statusPill(w) {
   if (!j) return `<span class="pill st-none">sem safra</span>`;
   return `<span class="pill st-${j.status}"><i></i>${JAN_LABEL[j.status]}</span>`;
 }
+// na lista a etiqueta é curta (a cor diz a fase, o ano diz até quando); na ficha vai por extenso
+function shortPill(w) {
+  const j = w.j;
+  if (!j) return `<span class="pill st-none">sem safra</span>`;
+  const now = anoAgora(), ate = Math.floor, de = (x) => (x <= now ? Math.floor(x) : Math.round(x));
+  const t = { passou: "abrir já", ultimo: `até ${ate(j.anoFim)}`, ponto: `até ${ate(j.anoAugeFim)}`, cedo: `auge ${de(j.anoAuge)}`, guardar: `em ${de(j.anoIni)}` }[j.status];
+  return `<span class="pill st-${j.status}" title="${JAN_LABEL[j.status]}"><i></i><span class="vh">${JAN_LABEL[j.status]}: </span>${t}</span>`;
+}
+// segunda linha: só o que o nome ainda não diz, com o mais útil primeiro
+function rowMeta(w) {
+  const n = norm(w.n), prod = (w.w || "").replace(/\s*\([^)]*\)/g, "").trim();
+  const dito = norm(prod).split(/[^a-z0-9]+/).filter((x) => x.length > 2).every((x) => n.includes(x));
+  return [pais(w.c), w.s && !n.includes(w.s) && w.s, prod && !dito && prod].filter(Boolean).join(" · ");
+}
 // pulso de confirmação: o vinho que acabou de mudar pisca quando a folha fecha
 function markPulse(id, hero = false) { S.pulse = { id, hero, t: null }; }
 function firePulse() {
@@ -459,10 +491,10 @@ function firePulse() {
 }
 const pulseCls = (w) => { const p = S.pulse; return p?.t && p.id === w.id && Date.now() - p.t < 1200 ? ` pulse" style="animation-delay:-${Date.now() - p.t}ms` : ""; };
 function wineRow(w, opts = {}) {
-  const meta = [w.w, w.s, pais(w.c)].filter(Boolean).join(" · ");
+  const meta = rowMeta(w);
   const right = opts.had
     ? `${w.srv === "Taça" ? `<span class="pill srv">taça</span>` : ""}<span class="qty">${fmtDate(w.had)}</span>${w.nota ? `<span class="qty">${esc(w.nota.replace(/⭐️ ?/g, "★").replace(/ /g, ""))}</span>` : ""}`
-    : `${statusPill(w)}<span class="qty">${nBottles(w) > 1 ? `${nBottles(w)}× ` : ""}${w.pos.length ? `<span class="code codes">${esc(w.pos[0])}${w.pos.length > 1 ? ` +${w.pos.length - 1}` : ""}</span>` : `<span class="codes">sem lugar</span>`}</span>`;
+    : `${shortPill(w)}<span class="qty">${nBottles(w) > 1 ? `${nBottles(w)}× ` : ""}${w.pos.length ? `<span class="code codes">${esc(w.pos[0])}${w.pos.length > 1 ? ` +${w.pos.length - 1}` : ""}</span>` : `<span class="codes">sem lugar</span>`}</span>`;
   return `<button class="wine${pulseCls(w)}" data-id="${w.id}">
     ${bottleIcon(w)}
     <span><span class="nm">${esc(w.n)}</span><span class="meta">${esc(meta)}</span></span>
@@ -476,7 +508,13 @@ function chip(label, pressed, attrs = "", dot) {
 }
 const bottleIcon = (w) => `<span class="bottle${LIGHT_KINDS.has(w.k) ? " light" : ""}" style="background:${kindColor(w.k)}"><svg viewBox="0 0 16 30"><path d="M6 1h4v7c0 1.5 4 3 4 7v12.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 27.5V15c0-4 4-5.5 4-7z"/></svg></span>`;
 const searchBox = (val, ph) => `<div class="search glass"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-  <input type="search" value="${esc(val)}" placeholder="${esc(ph)}" autocomplete="off" enterkeyhint="search"></div>`;
+  <input type="search" value="${esc(val)}" placeholder="${esc(ph)}" autocomplete="off" enterkeyhint="search"><button type="button" class="sx" aria-label="Limpar busca"><svg class="i" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button></div>`;
+document.addEventListener("click", (e) => {
+  const b = e.target.closest(".search .sx"); if (!b) return;
+  const i = b.parentElement.querySelector("input"); i.value = ""; i.dispatchEvent(new Event("input", { bubbles: true }));
+});
+// no iPhone, tocar no ✕ não pode fechar o teclado de quem ainda está digitando
+document.addEventListener("pointerdown", (e) => { if (e.target.closest(".search .sx")) e.preventDefault(); });
 // procura em qualquer dado do vinho; com várias palavras, todas precisam aparecer ("malbec 2024 joão")
 const hay = (w) => norm([w.n, w.w, w.c, PT[w.c], w.s, ...(w.g || []), ...(w.reg || []), ...(w.pos || []), w.k, w.nat && "natural",
   S.tripBy.get(w.t)?.n, w.ven, ...(w.ppl || []), w.com, w.nota && w.nota.replace(/⭐️ ?/g, "★"), w.bought,
@@ -495,7 +533,7 @@ const typing = (root) => { const i = $(".search input", root); return i && i ===
 
 /* ================= ADEGA ================= */
 // esqueleto enquanto a adega não chega; quando chega, o brilho "varre" e revela os vinhos de verdade
-const skeleton = () => `<div class="skel" aria-label="Carregando a adega…"><div class="sk sk-hero"></div><div class="sk sk-sect"></div>
+const skeleton = () => `<div class="skel" aria-label="Carregando a adega…"><div class="sk sk-busca"></div><div class="sk sk-hero"></div><div class="sk sk-sect"></div>
   <div class="list">${Array.from({ length: 7 }, () => `<div class="wine"><i class="sk sk-ic"></i><span><i class="sk sk-l1"></i><i class="sk sk-l2"></i></span><i class="sk sk-r"></i></div>`).join("")}</div></div>`;
 function revealAfterSkeleton(root) {
   if (!S.skel) return;
@@ -513,10 +551,9 @@ function renderAdega() {
     } else { root.innerHTML = skeleton(); S.skel = true; }
     return;
   }
-  const f = S.f;
+  const f = S.f, had = S.at === "had";
   let rows = all.filter((w) => matches(w, f.q)
-    && (!f.kind || w.k === f.kind)
-    && (!f.status || w.j?.status === f.status)
+    && (!f.kind || w.k === f.kind) && inStatus(w, f.status)
     && (!f.zone || (f.zone === "none" ? !w.pos.length : w.pos.some((c) => c.startsWith(f.zone)))));
   const sorters = {
     urg: (a, b) => urgencia(a.j) - urgencia(b.j) || a.n.localeCompare(b.n),
@@ -526,44 +563,50 @@ function renderAdega() {
     novo: (a, b) => (b.ct || "").localeCompare(a.ct || ""),
   };
   rows.sort(sorters[f.sort]);
-  // com busca, mostra também o que já foi bebido (mais recente primeiro)
-  const HIST_MAX = 40;
-  const hist = f.q ? S.wines.filter((w) => w.tag === "Had" && matches(w, f.q) && (!f.kind || w.k === f.kind))
-    .sort((a, b) => (b.had || "").localeCompare(a.had || "")) : [];
-  const histBlock = hist.length ? `<div class="sect"><h2>Já bebidos</h2><span>${hist.length} ${hist.length === 1 ? "registro" : "registros"}</span></div>
-    <div class="list">${hist.slice(0, S.histAll ? hist.length : HIST_MAX).map((w) => wineRow(w, { had: true })).join("")}</div>
-    ${hist.length > HIST_MAX && !S.histAll ? `<button class="btn" id="histMore" style="margin-top:10px;width:100%">Ver todos os ${hist.length}</button>` : ""}` : "";
-  const garrafas = all.reduce((s, w) => s + nBottles(w), 0);
-  const cnt = (st) => all.filter((w) => w.j?.status === st).reduce((s, w) => s + nBottles(w), 0);
-  const kinds = KIND_LIST.filter((k) => all.some((w) => w.k === k));
+  const soma = (ws) => ws.reduce((s, w) => s + nBottles(w), 0);
+  const garrafas = soma(all), cnt = (st) => soma(all.filter((w) => inStatus(w, st)));
   const valor = all.reduce((s, w) => s + (w.v || 0) * nBottles(w), 0);
+  // bebidos: a busca vale para as duas listas, e o seletor mostra quantos há em cada uma
+  const hist = S.wines.filter((w) => w.tag === "Had" && matches(w, f.q)).sort((a, b) => (b.had || "").localeCompare(a.had || ""));
+  const naAdega = f.q ? all.filter((w) => matches(w, f.q)).length : all.length;
+  const seg = `<div class="seg glass" id="atseg"><button data-at="cellar" aria-pressed="${!had}">Na adega <span class="ct">${naAdega}</span></button><button data-at="had" aria-pressed="${had}">Já bebidos <span class="ct">${hist.length}</span></button></div>`;
+  const stBtn = (st, n, l) => `<button data-hs="${st}" aria-pressed="${f.status === st}" ${n ? "" : "disabled"}><b>${n}</b>${l}</button>`;
   const stTot = JAN_ORDER.map((st) => [st, cnt(st)]).filter(([, n]) => n);
-  const top = `
-    ${f.q || f.kind || f.zone || f.status ? "" : `<div class="hero">
-      <div class="big">${garrafas}</div><div class="lbl">garrafas em ${all.length} rótulos</div>
+  const top = seg + (had || f.q || f.kind || f.zone ? "" : `<div class="hero">
+      <div class="hl"><span class="big">${garrafas}</span><span class="lbl">${garrafas === 1 ? "garrafa" : "garrafas"} em ${all.length} ${all.length === 1 ? "rótulo" : "rótulos"}</span>${valor ? `<span class="val">${brl(valor)}</span>` : ""}</div>
       <div class="statusbar">${stTot.map(([st, n]) => `<i style="width:${(n / garrafas) * 100}%;background:var(${ST_VAR[st]})"></i>`).join("")}</div>
-      <div class="row">
-        <div><b>${cnt("passou") + cnt("ultimo")}</b>abrir logo</div>
-        <div><b>${cnt("ponto")}</b>no auge</div>
-        <div><b>${cnt("cedo") + cnt("guardar")}</b>podem esperar</div>
-        ${valor ? `<div><b>${brl(valor)}</b>na adega</div>` : ""}
-      </div></div>`}
-    ${f.q || f.kind || f.zone || f.status ? "" : completeCard()}
-    <div style="height:12px"></div>`;
-  const body = `
+      <div class="hs">${stBtn("logo", cnt("logo"), "abrir logo")}${stBtn("ponto", cnt("ponto"), "no auge")}${stBtn("espera", cnt("espera"), "podem esperar")}</div></div>
+    ${completeCard()}`);
+  const filtrado = f.q || f.kind || f.zone || f.status;
+  const body = had ? bebidosHtml(hist) : `
     ${filterRow()}
-    <div class="sect"><h2>${rows.length === all.length ? "Na adega" : "Resultado"}</h2><span>${rows.length} ${rows.length === 1 ? "rótulo" : "rótulos"}</span></div>
-    ${rows.length ? `<div class="list">${rows.map((w) => wineRow(w)).join("")}</div>` : `<p class="empty">${hist.length ? "Nenhuma garrafa na adega com essa busca." : "Nada encontrado."}</p>`}
-    ${histBlock}`;
+    ${filtrado ? `<div class="sect sm"><h2>Resultado</h2><span>${garrafasTxt(soma(rows))} · ${rows.length} ${rows.length === 1 ? "rótulo" : "rótulos"}</span></div>` : ""}
+    ${rows.length ? `<div class="list">${rows.map((w) => wineRow(w)).join("")}</div>` : `<p class="empty">Nenhuma garrafa na adega com ${f.q ? "essa busca" : "esses filtros"}.</p>`}
+    ${f.q && hist.length ? `<button class="btn" id="verHad" style="margin-top:12px;width:100%">Ver ${hist.length} já ${hist.length === 1 ? "bebido" : "bebidos"}</button>` : ""}`;
   if (typing(root) && $("#adTop", root)) { $("#adTop", root).innerHTML = top; $("#adBody", root).innerHTML = body; }
   else {
-    root.innerHTML = `<div id="adTop">${top}</div>${searchBox(f.q, "Qualquer coisa: vinho, uva, ano, onde, com quem…")}<div id="adBody">${body}</div>`; revealAfterSkeleton(root);
-    liveSearch($(".search input", root), (v) => { S.f.q = v; S.histAll = false; renderAdega(); });
+    root.innerHTML = `${searchBox(f.q, "Vinho, uva, ano, com quem…")}<div id="adTop">${top}</div><div id="adBody">${body}</div>`; revealAfterSkeleton(root);
+    liveSearch($(".search input", root), (v) => { S.f.q = v; S.hadN = 60; renderAdega(); });
   }
-  bindFilterRow(root);
+  if (!had) bindFilterRow(root);
+  const show = (at) => { haptic(); S.at = at; S.hadN = 60; renderAdega(); };
+  $$("[data-at]", root).forEach((b) => b.onclick = () => { if (b.dataset.at !== S.at) show(b.dataset.at); });
+  $$("[data-hs]", root).forEach((b) => b.onclick = () => { haptic(); f.status = f.status === b.dataset.hs ? null : b.dataset.hs; renderAdega(); });
+  $("#verHad", root)?.addEventListener("click", () => { show("had"); window.scrollTo(0, 0); });
   $("#complete", root)?.addEventListener("click", () => openComplete());
-  $("#histMore", root)?.addEventListener("click", () => { S.histAll = true; renderAdega(); });
+  $("#hadMore", root)?.addEventListener("click", () => { S.hadN += 120; renderAdega(); });
   bindRows(root);
+}
+// já bebidos, do mais recente para o mais antigo, separados por mês
+const MES_L = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+function bebidosHtml(hist) {
+  if (!hist.length) return `<p class="empty">${S.f.q ? "Nada bebido com essa busca." : "Nada registrado ainda."}</p>`;
+  const mes = (w) => (w.had || "").slice(0, 7), tot = new Map();
+  hist.forEach((w) => tot.set(mes(w), (tot.get(mes(w)) || 0) + 1));
+  const by = new Map(); hist.slice(0, S.hadN).forEach((w) => by.set(mes(w), [...(by.get(mes(w)) || []), w]));
+  return [...by].map(([m, ws], i) => `<div class="sect sm"${i ? "" : ' style="margin-top:10px"'}><h2>${m ? `${MES_L[+m.slice(5) - 1]} ${m.slice(0, 4)}` : "Sem data"}</h2><span>${tot.get(m)}</span></div>
+    <div class="list">${ws.map((w) => wineRow(w, { had: true })).join("")}</div>`).join("")
+    + (hist.length > S.hadN ? `<button class="btn" id="hadMore" style="margin-top:12px;width:100%">Mostrar mais · faltam ${hist.length - S.hadN}</button>` : "");
 }
 
 /* ================= FILTROS (um botão só, menos opções na tela) ================= */
@@ -572,7 +615,7 @@ const ZONE_L = { CLI: "Climatizada", AMB: "Ambiente", none: "Sem posição" };
 const activeFilters = () => [
   S.f.kind && { k: "kind", l: S.f.kind, dot: kindColor(S.f.kind) },
   S.f.zone && { k: "zone", l: ZONE_L[S.f.zone] },
-  S.f.status && { k: "status", l: JAN_LABEL[S.f.status] },
+  S.f.status && { k: "status", l: { logo: "Abrir logo", espera: "Podem esperar" }[S.f.status] || JAN_LABEL[S.f.status] },
 ].filter(Boolean);
 function filterRow() {
   const act = activeFilters();
@@ -590,12 +633,12 @@ function bindFilterRow(root) {
 function openFilters() {
   const all = cellar(), f = S.f;
   const kinds = KIND_LIST.filter((k) => all.some((w) => w.k === k));
-  const n = all.filter((w) => (!f.kind || w.k === f.kind) && (!f.status || w.j?.status === f.status)
+  const n = all.filter((w) => (!f.kind || w.k === f.kind) && inStatus(w, f.status)
     && (!f.zone || (f.zone === "none" ? !w.pos.length : w.pos.some((c) => c.startsWith(f.zone))))).length;
   openSheet(`<p class="eyebrow">Adega</p><h2>Filtros</h2>
     <p class="fgroup">Tipo</p><div class="chips wrapchips">${chip("Todos", !f.kind, 'data-fk=""')}${kinds.map((k) => chip(k, f.kind === k, `data-fk="${k}"`, kindColor(k))).join("")}</div>
     <p class="fgroup">Onde está</p><div class="chips wrapchips">${chip("Qualquer lugar", !f.zone, 'data-fz=""')}${Object.entries(ZONE_L).map(([k, l]) => chip(l, f.zone === k, `data-fz="${k}"`)).join("")}</div>
-    <p class="fgroup">Quando abrir</p><div class="chips wrapchips">${chip("Todos", !f.status, 'data-fs=""')}${JAN_ORDER.map((st) => chip(JAN_LABEL[st], f.status === st, `data-fs="${st}"`, `var(${ST_VAR[st]})`)).join("")}</div>
+    <p class="fgroup">Quando abrir</p><div class="chips wrapchips">${chip("Todos", !f.status, 'data-fs=""')}${JAN_ORDER.map((st) => chip(JAN_LABEL[st], f.status === st || ST_GROUP[f.status]?.includes(st), `data-fs="${st}"`, `var(${ST_VAR[st]})`)).join("")}</div>
     <p class="fgroup">Ordenar por</p><div class="chips wrapchips">${SORTS.map(([k, l]) => chip(l, f.sort === k, `data-fo="${k}"`)).join("")}</div>
     <div class="btnrow" style="margin-top:20px"><button class="btn" id="fclear">Limpar</button><button class="btn primary" id="fdone">Ver ${n} ${n === 1 ? "rótulo" : "rótulos"}</button></div>`, (root) => {
     const set = (k, v) => { haptic(); f[k] = v || null; renderAdega(); openFilters(); };
@@ -677,8 +720,19 @@ const haptic = (() => {
   };
 })();
 let novoEl = null, foraEl = null, novoModo = "adega";   // os formulários sobrevivem a fechar a folha
+// a folha entra no histórico do aparelho: o gesto (ou botão) de voltar fecha a folha em vez de sair do app
+const nav = { in: !!history.state?.sheet, skip: false, want: false };
+const navPush = () => { history.pushState({ sheet: 1 }, ""); nav.in = true; };
+const navBack = () => { nav.in = false; nav.skip = true; history.back(); };
+window.addEventListener("popstate", (e) => {
+  if (nav.skip) { nav.skip = false; if (nav.want) { nav.want = false; navPush(); } return; }
+  if (e.state?.sheet) return navBack();                     // "avançar" para uma folha que já fechou
+  nav.in = false;
+  if ($("#sheet").classList.contains("on")) closeSheet();
+});
 function openSheet(html, onMount) {
   const sh = $("#sheet"), bg = $("#sheetBg");
+  if (!nav.in) { if (nav.skip) nav.want = true; else navPush(); }
   novoEl?.remove(); foraEl?.remove();
   $("#sheetBody").innerHTML = html;
   const m = $("main"); m.style.transformOrigin = `50% ${window.scrollY + innerHeight / 2}px`;
@@ -697,8 +751,12 @@ function closeSheet() {
   document.body.style.overflow = "";
   setTimeout(() => { if (!sh.classList.contains("on")) { sh.hidden = true; bg.hidden = true; } }, 260);
   setTimeout(firePulse, 180);
+  // tira a folha do histórico só se ela continuar fechada (muita ação fecha uma e abre outra em seguida)
+  clearTimeout(nav.t);
+  nav.t = setTimeout(() => { nav.want = false; if (nav.in && !sh.classList.contains("on")) navBack(); }, 320);
 }
 $("#sheetBg").addEventListener("click", closeSheet);
+$("#sheetX").addEventListener("click", () => { haptic(); closeSheet(); });
 // arrastar a folha para baixo fecha
 (() => {
   let y0 = null, dy = 0; const sh = $("#sheet");
@@ -781,7 +839,7 @@ function openSlotActions(w, code) {
       <button class="btn" id="rm">Tirar desta posição</button>
       <button class="btn ghost" id="back">Voltar</button>
     </div>`, (root) => {
-    $("#see", root).onclick = () => { closeSheet(); S.zone = code.slice(0, 3); S.flash = code; go("mapa"); };
+    $("#see", root).onclick = () => { closeSheet(); S.zone = code.slice(0, 3); S.flash = code; go("mapa", { top: true }); };
     $("#mv", root).onclick = () => { closeSheet(); startMove(w, code); };
     $("#rm", root).onclick = async () => { closeSheet(); await savePositions([{ id: w.id, remove: [code] }], `${code} liberado`); };
     $("#back", root).onclick = () => openWine(w, code);
@@ -872,7 +930,7 @@ function drankLocally(w, code, body) {
 function startMove(w, from) {
   S.move = { id: w.id, from };
   if (from) S.zone = from.slice(0, 3);
-  go("mapa");
+  go("mapa", { top: true });
   toast(from ? `Toque no vão de destino para ${from}` : "Toque num vão livre");
 }
 async function savePositions(changes, okMsg) {
@@ -944,7 +1002,7 @@ function slotHtml(code, w, extraClass = "", style = "") {
   if (w) {
     const st = w.j?.status;
     const col = S.color === "tipo" ? kindColor(w.k) : st ? `var(${ST_VAR[st]})` : "var(--k-sem)";
-    cls += " full" + (S.color === "tipo" && LIGHT_KINDS.has(w.k) ? " light" : "");
+    cls += " full" + (S.color !== "tipo" ? " fase" : LIGHT_KINDS.has(w.k) ? " light" : "");
     bg = `background:${col};`;
     if (mv && mv.id === w.id && mv.from === code) cls += " sel";
     if (S.f.hl && !matches(w, S.f.hl)) cls += " dim";
@@ -952,7 +1010,7 @@ function slotHtml(code, w, extraClass = "", style = "") {
   if (S.flash === code) cls += " flash";
   const short = w ? w.n.replace(/\b(Vinho|Wine|Vino)\b/gi, "").trim() : "";
   return `<button class="${cls}" data-code="${code}" style="${bg}${style}" aria-label="${code}${w ? ": " + esc(w.n) : " livre"}">
-    <span class="c">${code.replace(/^(CLI|AMB)-/, "").replace("CESTO", "C")}</span>${w && !extraClass.includes("hex") ? `<span class="w">${esc(short)}</span>` : ""}</button>`;
+    <span class="c">${code.replace(/^(CLI|AMB)-/, "").replace("CESTO", "Cesto ")}</span>${w && !extraClass.includes("hex") ? `<span class="w">${esc(short)}</span>` : ""}</button>`;
 }
 
 function renderMapa() {
@@ -1214,7 +1272,7 @@ function renderNovo(root) {
       novoEl = null;
       toast("Garrafa cadastrada no Notion", false, { label: "Desfazer", fn: () => undoOp(r.undo, "Cadastro desfeito") });
       await refresh(true);
-      go("adega");
+      S.at = "cellar"; go("adega", { top: true });
       const w = byId(r.id); if (w) openWine(w);
     } catch (err) {
       $("#nerr", root).textContent = err.message; pb.fail();
@@ -1283,14 +1341,19 @@ function sortear(o) {
   o.luckyNone = !pool.length;
 }
 function tonightCard() {
-  const o = S.tonight || (S.tonight = { kind: null, food: null, budget: null });
+  const o = S.tonight || (S.tonight = { kind: null, food: null, budget: null, open: null });
   const picks = pickTonight(o);
+  const G = {
+    kind: { l: "Tipo", v: o.kind, opts: KIND_LIST.filter((k) => k === o.kind || cellar().some((w) => w.k === k)).map((k) => [k, k, kindColor(k)]) },
+    food: { l: "Comida", v: FOOD[o.food]?.l, opts: Object.entries(FOOD).map(([k, f]) => [k, f.l]) },
+    budget: { l: "Ocasião", v: BUDGET[o.budget]?.l, opts: Object.entries(BUDGET).map(([k, b]) => [k, b.l]) },
+  };
+  const ab = G[o.open];
   return `<div class="card tonight">
-    <h3>O que abrir hoje</h3><p class="cap">Escolha o que quiser; o resto fica em aberto.</p>
-    <div class="chips wrapchips" id="tk">${chip("Qualquer", !o.kind, 'data-tk=""')}${KIND_LIST.filter((k) => k === o.kind || cellar().some((w) => w.k === k)).map((k) => chip(k, o.kind === k, `data-tk="${k}"`, kindColor(k))).join("")}</div>
-    <div class="chips wrapchips" id="tf" style="margin-top:8px">${Object.entries(FOOD).map(([k, f]) => chip(f.l, o.food === k, `data-tf="${k}"`)).join("")}</div>
-    <div class="chips wrapchips" id="tb" style="margin-top:8px">${Object.entries(BUDGET).map(([k, b]) => chip(b.l, o.budget === k, `data-tb="${k}"`)).join("")}</div>
-    <div class="ranks" style="margin-top:10px">${picks.map((p, i) => `<button class="rank" data-id="${p.w.id}"><span class="n">${i + 1}</span><span style="min-width:0"><span class="t" style="display:block">${esc(p.w.n)}</span><span class="m" style="display:block;white-space:normal">${esc(p.why.slice(0, 2).join(" · ") || [p.w.k, pais(p.w.c)].filter(Boolean).join(" · "))}</span></span><span class="v">${p.w.pos[0] ? `<span class="code">${p.w.pos[0]}</span>` : "sem lugar"}${p.w.v ? `<small>${brl(p.w.v)}</small>` : ""}</span></button>`).join("") || `<p class="note">Nada com esses filtros.</p>`}</div>
+    <h3>O que abrir hoje</h3>
+    <div class="ranks">${picks.map((p, i) => `<button class="rank" data-id="${p.w.id}"><span class="n">${i + 1}</span><span style="min-width:0"><span class="t" style="display:block">${esc(p.w.n)}</span><span class="m" style="display:block;white-space:normal">${esc(p.why.slice(0, 2).join(" · ") || [p.w.k, pais(p.w.c)].filter(Boolean).join(" · "))}</span></span><span class="v">${p.w.pos[0] ? `<span class="code">${p.w.pos[0]}</span>` : "sem lugar"}${p.w.v ? `<small>${brl(p.w.v)}</small>` : ""}</span></button>`).join("") || `<p class="note">Nada com esses filtros.</p>`}</div>
+    <div class="pick3">${Object.entries(G).map(([k, g]) => `<button class="chip" data-tg="${k}" aria-pressed="${!!g.v}" aria-expanded="${o.open === k}"><span>${g.v || g.l}</span><svg class="i" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>`).join("")}</div>
+    ${ab ? `<div class="chips wrapchips" id="topts">${chip("Qualquer", !ab.v, 'data-to=""')}${ab.opts.map(([k, l, d]) => chip(l, o[o.open] === k, `data-to="${k}"`, d)).join("")}</div>` : ""}
     ${luckyBlock(o)}
   </div>`;
 }
@@ -1305,9 +1368,8 @@ function luckyBlock(o) {
 }
 function bindTonight(root, rerender) {
   const o = S.tonight;
-  $$("[data-tk]", root).forEach((b) => b.onclick = () => { o.kind = b.dataset.tk || null; rerender(); });
-  $$("[data-tf]", root).forEach((b) => b.onclick = () => { o.food = o.food === b.dataset.tf ? null : b.dataset.tf; rerender(); });
-  $$("[data-tb]", root).forEach((b) => b.onclick = () => { o.budget = o.budget === b.dataset.tb ? null : b.dataset.tb; rerender(); });
+  $$("[data-tg]", root).forEach((b) => b.onclick = () => { o.open = o.open === b.dataset.tg ? null : b.dataset.tg; rerender(); });
+  $$("[data-to]", root).forEach((b) => b.onclick = () => { haptic(); o[o.open] = b.dataset.to || null; o.open = null; rerender(); });
   $$(".tonight .rank", root).forEach((b) => b.onclick = () => openWine(byId(b.dataset.id || b.dataset.lucky)));
   const roll = () => { haptic(); sortear(o); rerender(); };
   $("#luckyGo", root)?.addEventListener("click", roll);
@@ -1328,8 +1390,8 @@ function toRate() {
 function completeCard() {
   const inc = cellar().filter((w) => missingOf(w).length), rate = toRate();
   if (!inc.length && !rate.length) return "";
-  return `<button class="card cta" id="complete"><span class="cta-ico"><svg class="i" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"/></svg></span>
-    <span><strong>Completar dados</strong><span class="m">${[inc.length && `${inc.length} na adega com campos vazios`, rate.length && `${rate.length} ${rate.length === 1 ? "bebido sem nota" : "bebidos sem nota"}`].filter(Boolean).join(" · ")}</span></span></button>`;
+  return `<button class="ctaline" id="complete"><svg class="i" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"/></svg>
+    <span><b>Completar dados</b> ${[inc.length && `${inc.length} ${inc.length === 1 ? "ficha" : "fichas"}`, rate.length && `${rate.length} ${rate.length === 1 ? "nota" : "notas"}`].filter(Boolean).join(" · ")}</span><svg class="i go" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>`;
 }
 function openComplete(tab = "adega") {
   const inc = cellar().filter((w) => missingOf(w).length).sort((a, b) => missingOf(b).length - missingOf(a).length);
@@ -1516,7 +1578,7 @@ async function openNotify() {
 function routeOpen(href) {
   let t = null; try { t = new URL(href).searchParams.get("open"); } catch {}
   if (!t) return false;
-  if (t === "abrir") go("abrir");
+  if (t === "abrir") go("abrir", { top: true });
   else if (t.startsWith("nota:")) { const show = () => { const w = byId(t.slice(5)); if (w) openEdit(w, { focus: "nota" }); return !!w; }; if (!show()) refresh(true).then(show); }
   return true;
 }
@@ -1526,7 +1588,8 @@ function routeOpen(href) {
 const H = {
   S, esc, pais, brl, fmtDate, kindColor, openSheet, matches, searchBox, liveSearch, typing, nBottles, isCellar, wineRow, bindRows, openWine, chip, KIND_LIST, ST_VAR, JAN_LABEL, JAN_ORDER, PT, FLAG,
   rerender: () => renderNum($("#v-num"), H),
-  toAdega: (patch) => { Object.assign(S.f, { q: "", kind: null, status: null, zone: null }, patch); go("adega"); },
+  toAdega: (patch) => { Object.assign(S.f, { q: "", kind: null, status: null, zone: null }, patch); S.at = "cellar"; go("adega", { top: true }); },
+  toBebidos: () => { S.f.q = ""; S.at = "had"; S.hadN = 60; go("adega", { top: true }); },
 };
 
 /* ================= início ================= */

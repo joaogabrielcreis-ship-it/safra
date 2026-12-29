@@ -447,3 +447,90 @@ details.more[open]{padding-bottom:14px}
 .troca + .troca{border-top:.5px solid var(--line)}
 .troca strong{font-size:15px;line-height:1.3;display:block}
 .troca .m{font-size:13.5px;color:var(--muted);line-height:1.4;margin:3px 0 0}
+
+
+/* ---------- v24: navegação e leitura ---------- */
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* contraste: no claro, o texto cinza e as etiquetas ficam mais escuros (barras e gráficos não mudam) */
+:root{--muted:rgba(60,60,67,.82);--pm:72%}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--muted:rgba(235,235,245,.66);--pm:100%}}
+.st-passou{color:color-mix(in srgb,var(--crit) var(--pm),#000)}
+.st-ultimo{color:color-mix(in srgb,var(--warn) var(--pm),#000)}
+.st-ponto{color:color-mix(in srgb,var(--good) var(--pm),#000)}
+.st-cedo{color:color-mix(in srgb,var(--soon) var(--pm),#000)}
+.st-guardar{color:color-mix(in srgb,var(--keep) var(--pm),#000)}
+.pill{position:relative}
+.slot.fase:not(.flash):not(.sel){box-shadow:inset 0 0 0 99px rgba(0,0,0,.12)}
+/* mapa por fase: texto branco sobre a cor escurecida no claro, texto escuro sobre a cor viva no escuro */
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .slot.fase{color:#14110c}:root:not([data-theme="light"]) .slot.fase .c{color:rgba(20,17,12,.9)}:root:not([data-theme="light"]) .slot.fase:not(.flash):not(.sel){box-shadow:none}}
+.slot.full .c{color:#fff}
+.slot.light .c{color:rgba(40,25,10,.92)}
+
+/* área de toque de 44 px mesmo onde o desenho é menor */
+.chip{position:relative;height:38px;border-radius:19px}
+.chip::after{content:"";position:absolute;inset:-4px 0}
+.chips{padding-top:4px}
+.tagpick{gap:8px}
+.tagpick .chip{height:38px;padding:0 13px}
+.stars{gap:8px}.stars button{position:relative;height:40px;border-radius:20px}
+.stars button::after{content:"";position:absolute;inset:-4px 0}
+.seg button{height:42px;border-radius:21px}.seg button::after{content:"";position:absolute;inset:-4px 0}.seg{border-radius:25px}
+.btn.small{position:relative;height:40px;border-radius:20px}
+.btn.small:not(.prog)::after{content:"";position:absolute;inset:-3px 0}
+.poschip{min-height:44px}
+.jan summary{display:flex;align-items:center;min-height:44px;margin:4px 0 -8px;list-style:none;gap:6px}
+.jan summary::-webkit-details-marker{display:none}
+.jan summary::before{content:"";width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .2s}
+.jan details[open] summary::before{transform:rotate(45deg)}
+
+/* busca: limpar */
+.search{padding-right:0}
+.sx{flex:none;width:44px;height:44px;display:grid;place-items:center;color:var(--muted)}
+.search .sx svg.i{width:18px;height:18px}
+.search input:placeholder-shown + .sx{visibility:hidden}
+
+/* Adega: seletor e resumo compacto, com números que filtram */
+.seg .ct{font-weight:500;opacity:.75;font-variant-numeric:tabular-nums}
+.hero{padding:14px 14px 8px;border-radius:24px}
+.hl{display:flex;align-items:baseline;gap:8px;padding:0 2px}
+.hero .big{font-size:32px}
+.hero .lbl{margin:0;font-size:14px;opacity:.9}
+.hero .val{margin-left:auto;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.hero .statusbar{margin-top:10px}
+.hs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:6px;position:relative;z-index:1}
+.hs button{min-height:46px;border-radius:14px;text-align:center;font-size:13px;line-height:1.2;color:#fff;padding:4px 2px;transition:background .2s}
+.hs b{display:block;font-size:18px;font-variant-numeric:tabular-nums}
+.hs button:active{background:rgba(255,255,255,.14)}
+.hs button[aria-pressed="true"]{background:#fff;color:#6d1531}
+.ctaline{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:0 6px;margin-top:4px;font-size:14px;color:var(--muted)}
+.ctaline b{color:var(--ink);font-weight:600;margin-right:4px}
+.ctaline span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ctaline svg.i{width:18px;height:18px;color:var(--mark-ink)}.ctaline svg.go{color:var(--muted);width:16px;height:16px}
+#frow{padding-bottom:8px}
+.sk-busca{height:44px;border-radius:18px;margin:4px 0 12px}.sk-hero{height:128px;border-radius:24px}
+
+/* folha: ✕ sempre à mão, acompanha a rolagem */
+.sheetx{position:sticky;top:4px;float:right;z-index:3;width:44px;height:44px;margin:-6px -8px 0 8px;display:grid;place-items:center}
+.sheetx span{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--glass-strong);box-shadow:0 1px 4px rgba(0,0,0,.12)}
+.sheetx svg.i{width:16px;height:16px;stroke-width:2.4}
+.sheetx:active span{transform:scale(.92)}
+
+/* Abrir: ajustes recolhidos */
+.tonight .ranks{margin-top:4px}
+.pick3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
+.pick3 .chip{height:44px;border-radius:22px;padding:0 8px;font-size:14.5px;justify-content:center;gap:4px;min-width:0}
+.pick3 .chip span{overflow:hidden;text-overflow:ellipsis}
+.pick3 .chip svg.i{width:15px;height:15px;transition:transform .2s}
+.pick3 .chip[aria-expanded="true"] svg.i{transform:rotate(180deg)}
+#topts{margin-top:12px}
+
+/* Números: cartões da grade na mesma linha */
+.stats > .card + .card{margin-top:0}
+
+/* cesto: nome próprio e texto que quebra em vez de cortar */
+.basket .slot{padding:5px 4px;min-height:62px}
+.basket .slot .c{font:600 8.5px/1.2 -apple-system,system-ui,sans-serif;letter-spacing:-.01em;white-space:nowrap}
+.slot .w{overflow-wrap:anywhere}
+.basket .slot .w{font-size:9.5px;-webkit-hyphens:auto;hyphens:auto}
+@media (prefers-reduced-motion: reduce){.pick3 .chip svg.i,.jan summary::before,.hs button{transition:none}}
+@media (max-width:350px){.pick3{gap:6px}.pick3 .chip{padding:0 6px;font-size:14px}.pick3 .chip svg.i{display:none}}
