@@ -1,27 +1,74 @@
-// Janela de consumo estimada pelo estilo do vinho — mesmas regras do painel Cellar.
-// Serve para ordenar prioridade, não para decretar que um vinho morreu.
+// Quando abrir: janela de consumo estimada para cada vinho. Serve para ordenar prioridade, não para decretar que um vinho morreu.
+//
+// 1. O estilo escolhe a curva: tinto, branco, laranja, rosé, espumante, doce, fortificado.
+// 2. A estrutura da casta (0 = leve … 2 = firme) e o potencial (0 = simples … 3 = grande vinho; sai de preço, Vivino,
+//    região e classificação) dizem onde ele cai na curva. Os dois são contínuos: R$ 1 a mais não muda o vinho de categoria.
+// 3. Cada curva dá três idades, contadas da colheita: quando abre, quando chega ao auge e quando acaba.
+// 4. O tempo passado na adega ambiente conta mais rápido, só a partir da entrada da garrafa.
 
-const hoje = new Date();
-const HOJE_ANO = hoje.getFullYear() + hoje.getMonth() / 12;
+export const JAN_LABEL = { passou: "Passou do ponto", ultimo: "Últimos anos", ponto: "No auge", cedo: "Pode esperar", guardar: "Guardar" };
+export const JAN_ORDER = ["passou", "ultimo", "ponto", "cedo", "guardar"];
 
-const JANELA_BASE = { Tinto: [2, 7], Branco: [1, 4], Laranja: [1, 5], "Rosé": [0, 2], Espumante: [0.5, 4], Fortificado: [3, 30], "Sem tipo": [1, 6] };
-const CASTA_GUARDA = new Set(["Cabernet Sauvignon","Cabernet Franc","Malbec","Nebbiolo","Sangiovese","Brunello","Tempranillo","Touriga Nacional","Touriga Franca","Tinta Roriz","Syrah","Tannat",
-  "Petit Verdot","Monastrell","Aglianico","Alicante Bouschet","Mourvedre","Bonarda","Carménère","Merlot","Grenache","Garnacha/Grenache","Primitivo","Corvina","Baga","Trincadeira",
-  "Plavac Mali","Vranac","Blaufrankisch/Kékfrankos","Refošk","Shesh i Zi","Kratošija","Prokupac","Trnjak","Blatina","Teran"]);
-const BRANCA_GUARDA = new Set(["Riesling","Chenin Blanc","Furmint","Vitovska","Rebula","Ribolla Gialla","Malvasia","Žilavka","Semillon","Assyrtiko","Savagnin","Hárslevelű","Pošip","Grk","Friulano","Chardonnay"]);
-const REGIAO_GUARDA = new Set(["Ribera del Duero","Rioja","Priorat","Toro","Barolo","Barbaresco","Brunello di Montalcino","Montalcino","Chianti Classico","Chianti Rùfina","Bolgheri","Taurasi",
-  "Valpolicella Ripasso","Douro","Dão","Bairrada","Bordeaux","Bourgogne","Saint-Joseph","Côte-Rôtie","Hermitage","Napa Valley","Gualtallary","Paraje Altamira","Dingač","Pelješac","Mosel","Tokaj","Maury"]);
-const REGIAO_JOVEM = new Set(["Beaujolais","Vinho Verde","Rias Baixas","Rueda","Txakoli","Valdobbiadene","Prosecco","Asti","Lambrusco","Casablanca","Leyda Valley","San Antonio Valley","Marlborough","Vin de France","Méditerranée"]);
-const REG_ESP = /gran reserva/i, REG_ESP2 = /\breserva\b/i, REG_ESP3 = /crianza/i;
-const REG_ITA = /riserva/i, REG_FRA = /grand cru|premier cru|1er cru/i, REG_PT = /garrafeira|grande reserva|\breserva\b/i;
-const VINHA_VELHA = /vinhas velhas|viñas viejas|old vines|vieilles vignes|single vineyard|parcela|finca|paraje|gran enemigo|grand select/i;
-const ESP_TRAD = /método tradicional|metodo tradicional|méthode traditionnelle|traditional method|champenoise|millésime|millesim|franciacorta|\bcava\b|champagne|trento|crémant|brut nature|extra brut|sur lie|vintage|blanc de/i;
-const ESP_CHARMAT = /prosecco|moscato|moscatel|\basti\b|lambrusco|frisante|frizzante|charmat|dulce|doce|demi-sec/i;
-const FORT_GUARDA = /vintage|\bLBV\b|late bottled|colheita|madeira|pedro xim/i;
+/* ---------- curvas: [abre, auge, acaba], em anos desde a colheita, para potencial 0, 1, 2 e 3 ---------- */
+const TINTO = [
+  [[0.3, 0.8, 4], [0.8, 1.5, 6], [1.5, 3, 10], [3, 5, 16]],          // leve: Gamay, Pinot Noir, Cinsault
+  [[0.3, 1, 5.5], [1.2, 2.5, 8.5], [2.5, 4.5, 13], [4, 7, 19]],      // média: Malbec, Merlot, Grenache
+  [[0.7, 1.8, 6.5], [2, 3.5, 10.5], [3, 6, 16], [4.5, 8.5, 23]],     // firme: Cabernet, Nebbiolo, Tannat
+];
+const BRANCO = [
+  [[0, 0.3, 2.5], [0, 0.5, 3.5], [0.5, 1, 5], [1, 2, 8]],            // fresco: Sauvignon Blanc, Trebbiano
+  [[0.2, 0.5, 3], [0.5, 1, 5], [1, 2, 8], [2, 4, 13]],               // médio: Chardonnay, Malvasia
+  [[0.3, 1, 4.5], [0.7, 2, 8], [1.5, 4, 13], [3, 6, 20]],            // longevo: Riesling, Chenin, Furmint
+];
+const LARANJA = [[[0.2, 0.7, 3.5], [0.3, 1, 4.5], [0.7, 2, 7], [1.5, 3, 10]], [[0.3, 1, 4], [0.7, 2, 6], [1.5, 3, 9], [2, 4, 13]]];
+const ROSE = [[[0, 0.2, 2], [0, 0.5, 3], [0, 1, 4.5], [0.5, 1.5, 7]]];
+const DOCE = [[[0, 1, 7], [1, 3, 12], [2, 6, 20], [4, 10, 35]]];
 
-export const JAN_LABEL = { passou: "Passou do ponto", ultimo: "Últimos anos", ponto: "No ponto", guardar: "Guardar" };
-export const JAN_ORDER = ["passou", "ultimo", "ponto", "guardar"];
+const mapa = (o) => new Map(Object.entries(o).flatMap(([e, nomes]) => nomes.split(",").map((n) => [n.trim(), +e])));
+const EST_TINTO = mapa({
+  0: "Gamay, Cinsault, Frappato, Dolcetto, Schiava, Grignolino, Romé, Rose Honey, Zweigelt, Kadarka, Lambrusco",
+  0.4: "Pinot Noir, Barbera, Jaen, Mencía, Blatina, Vlosh, Teroldego, Castelao, Castelão, Bonarda, Corvina, Darnekuša, Prokupac, Trnjak, Pinotage",
+  0.8: "Merlot, Garnacha/Grenache, Grenache, Garnacha, Primitivo, Zinfandel, Montepulciano, Nero d'Avola, Carménère, Blaufrankisch/Kékfrankos, Kratošija, Shesh i Zi, Carignan, Trincadeira, Refošk, Teran",
+  1.1: "Malbec, Vranac, Sangiovese, Negroamaro, Graciano, Alicante Bouschet, Plavac Mali, Saperavi",
+  1.6: "Syrah, Tempranillo, Tinta Roriz, Aragonez, Touriga Franca, Cabernet Franc, Brunello, Mourvedre, Monastrell",
+  2: "Cabernet Sauvignon, Nebbiolo, Tannat, Touriga Nacional, Aglianico, Petit Verdot, Baga, Sagrantino, Xinomavro",
+});
+const EST_BRANCO = mapa({
+  0: "Sauvignon Blanc, Pinot Grigio, Pinot Gris, Trebbiano, Moscato/Moscatel, Moscato, Torrontés, Loureiro, Albariño, Alvarinho, Verdejo, Airén, Zlatarica Vrgorska, Müller-Thurgau, Bogdanjuša, Glera",
+  0.6: "Fernão Pires, Vital, Viosinho, Viognier, Vermentino, Zelen, Greco, Grillo, Pulës/Puls, Peverella, Gewürztraminer, Pinot Blanc, Arinto, Antão Vaz",
+  1: "Chardonnay, Malvasia, Friulano, Rebula, Ribolla Gialla, Shesh i Bardhë, Pošip, Grk, Grüner Veltliner, Garganega, Encruzado, Roussanne, Marsanne, Bical",
+  1.4: "Žilavka, Vitovska, Semillon, Petit Manseng, Fiano",
+  2: "Riesling, Chenin Blanc, Furmint, Hárslevelű, Assyrtiko, Savagnin",
+});
+const REGIAO_GUARDA = new Set(["Ribera del Duero", "Rioja", "Priorat", "Toro", "Barolo", "Barbaresco", "Brunello di Montalcino", "Montalcino", "Chianti Classico", "Chianti Rùfina", "Bolgheri", "Taurasi",
+  "Douro", "Dão", "Bairrada", "Bordeaux", "Bourgogne", "Saint-Joseph", "Côte-Rôtie", "Hermitage", "Napa Valley", "Gualtallary", "Paraje Altamira", "Dingač", "Pelješac", "Mosel", "Tokaj", "Maury"]);
+const REGIAO_JOVEM = new Set(["Beaujolais", "Vinho Verde", "Rias Baixas", "Rueda", "Txakoli", "Valdobbiadene", "Prosecco", "Asti", "Lambrusco", "Casablanca", "Leyda Valley", "San Antonio Valley", "Marlborough", "Vin de France", "Méditerranée"]);
+const SUL = new Set(["Argentina", "Chile", "Brazil", "Uruguay", "South Africa", "Australia", "New Zealand", "Peru", "Bolivia"]);
 
+const VINHA = /vinhas velhas|viñas viejas|old vines|vieilles vignes|single vineyard|gran enemigo|grand select/i;
+const ESP_TRAD = /m[ée]todo tradicional|méthode traditionnelle|traditional method|champenoise|millésime|millesim|franciacorta|\bcava\b|champagne|trento|crémant|brut nature|extra brut|sur lie|aut[óo]lise|sobre (as )?borras/i;
+const ESP_JOVEM = /prosecco|moscato|moscatel|\basti\b|lambrusco|frisante|frizzante|charmat|dulce|doce\b|demi-sec/i;
+const NOBRE = /sauternes|barsac|asz[úu]|eszencia|beerenauslese|eiswein|ice ?wine|botrytis|botritizad/i;
+const DOCES = /late harvest|colheita tardia|cosecha tard[íi]a|vendanges? tardives?|sp[äa]tlese|auslese|passito|recioto|vin santo|vinho doce|vinho de sobremesa|szamorodni/i;
+// estes dois valem só no nome: comentário de degustação fala de abacaxi, mirtilo e madeira o tempo todo
+const FRUTA = /pineapple|abacaxi|fruit wine|vinho de fruta|jabuticaba|blueberry|mirtilo/i, MADEIRA = /\bmadeira\b/i;
+
+const lim = (x, a, b) => Math.min(b, Math.max(a, x));
+const mix = (a, b, t) => a.map((x, i) => x + (b[i] - x) * t);
+// posição na tabela com estrutura e potencial quebrados (interpola entre as linhas vizinhas)
+function curva(tab, e, q) {
+  const linha = (l) => { const i = Math.min(2, Math.floor(q)); return mix(l[i], l[i + 1], q - i); };
+  if (tab.length === 1) return linha(tab[0]);
+  e = lim(e, 0, tab.length - 1); const i = Math.min(tab.length - 2, Math.floor(e));
+  return mix(linha(tab[i]), linha(tab[i + 1]), e - i);
+}
+const media = (xs) => xs.reduce((s, x) => s + x, 0) / xs.length;
+const anoDe = (iso) => { const m = /^(\d{4})(?:-(\d{2}))?/.exec(iso || ""); return m ? +m[1] + ((m[2] ? +m[2] : 7) - 1) / 12 : null; };
+const agora = () => { const d = new Date(); return d.getFullYear() + d.getMonth() / 12 + d.getDate() / 365; };
+const num = (x, d = 1) => x.toFixed(d).replace(".", ",").replace(/,0$/, "");
+
+// adega ambiente envelhece ~25% mais rápido; "mista" = garrafas nos dois lugares
+const RITMO = { ambiente: 1.25, mista: 1.12, climatizada: 1 };
 function zonaDe(w) {
   const codes = w.pos || [];
   if (!codes.length) return null;
@@ -29,93 +76,111 @@ function zonaDe(w) {
   return amb && cli ? "mista" : amb ? "ambiente" : "climatizada";
 }
 
-export function janelaDe(r) {
-  const tipo = r.k || "Sem tipo";
-  let safra = parseInt(r.s, 10);
-  const nome = r.n || "";
-  const porque = [];
-  let nv = false;
-  if ((!safra || safra < 1900) && tipo === "Fortificado") {
-    const base = (r.pur || r.ct || "").slice(0, 4);
-    if (!base) return null;
-    safra = parseInt(base, 10); nv = true;
-  }
-  if (!safra || safra < 1900) return null;
-
-  let [ini, fim] = JANELA_BASE[tipo] || JANELA_BASE["Sem tipo"];
-  if (nv) {
-    if (FORT_GUARDA.test(nome)) { ini = 2; fim = 25; porque.push("fortificado de guarda (vintage/LBV/colheita): 2 a 25 anos da compra"); }
-    else { ini = 0; fim = 8; porque.push("tawny/reserve envelhece no barril, não na garrafa: pronto, segura ~8 anos fechado"); }
-  } else if (tipo === "Espumante") {
-    if (ESP_TRAD.test(nome)) { ini = 1; fim = 8; porque.push("espumante de método tradicional: 1 a 8 anos"); }
-    else if (ESP_CHARMAT.test(nome) || (r.g || []).some((g) => /moscat/i.test(g))) { ini = 0; fim = 2.5; porque.push("espumante charmat/moscatel: beber jovem, até 2,5 anos"); }
-    else porque.push(`espumante sem método declarado: ${ini} a ${fim} anos`);
-  } else porque.push(`base ${tipo.toLowerCase()}: ${ini} a ${fim} anos`);
-
-  const uvas = r.g || [];
-  if (!nv && (tipo === "Tinto" || tipo === "Sem tipo")) {
-    const nobres = uvas.filter((g) => CASTA_GUARDA.has(g));
-    if (nobres.length) { fim += 3; ini += 1; porque.push(`casta de guarda (${nobres.slice(0, 2).join(", ")}): +3 no fim`); }
-  }
-  if (!nv && (tipo === "Branco" || tipo === "Laranja")) {
-    const nobres = uvas.filter((g) => BRANCA_GUARDA.has(g));
-    if (nobres.length) { fim += 2; ini += 0.5; porque.push(`branca com estrutura para guarda (${nobres.slice(0, 2).join(", ")}): +2 no fim`); }
-  }
-  const regs = r.reg || [];
-  const rg = regs.find((x) => REGIAO_GUARDA.has(x)), rj = regs.find((x) => REGIAO_JOVEM.has(x));
-  if (!nv && rg) { fim += 2; ini += 1; porque.push(`região de guarda (${rg}): +2 no fim, +1 no começo`); }
-  else if (!nv && rj) { fim -= 1.5; porque.push(`região de beber jovem (${rj}): −1,5`); }
-  if (r.v != null) {
-    if (r.v >= 300) { fim += 3; ini += 1; porque.push("acima de R$ 300: +3"); }
-    else if (r.v >= 150) { fim += 1.5; porque.push("entre R$ 150 e 300: +1,5"); }
-    else if (r.v < 80) { fim -= 1; porque.push("abaixo de R$ 80: −1"); }
-  }
-  if (r.viv != null) {
-    if (r.viv >= 4.3) { fim += 2; porque.push("nota 4,3 ou mais: +2"); }
-    else if (r.viv <= 3.8) { fim -= 1; porque.push("nota até 3,8: −1"); }
-  }
-  if (!nv) {
-    const c = r.c || "";
-    if (c === "Spain") {
-      if (REG_ESP.test(nome)) { fim += 4; ini += 1.5; porque.push("gran reserva (categoria regulada na Espanha): +4"); }
-      else if (REG_ESP2.test(nome)) { fim += 2.5; ini += 1; porque.push("reserva (regulado na Espanha): +2,5"); }
-      else if (REG_ESP3.test(nome)) { fim += 1.5; ini += 0.5; porque.push("crianza (regulado na Espanha): +1,5"); }
-    } else if (c === "Italy" && REG_ITA.test(nome)) { fim += 2; ini += 0.5; porque.push("riserva (regulado na Itália): +2"); }
-    else if (c === "France" && REG_FRA.test(nome)) { fim += 3; ini += 1; porque.push("grand/premier cru: +3"); }
-    else if (c === "Portugal" && REG_PT.test(nome)) { fim += 1.5; porque.push("reserva/garrafeira (regulado em Portugal): +1,5"); }
-    else if (/reserv[ae]|riserva|selection|seleção|selekcija/i.test(nome)) { fim += 0.5; porque.push("“reserva” fora de denominação regulada: só +0,5"); }
-    if (VINHA_VELHA.test(nome)) { fim += 1; porque.push("vinha velha / parcela única: +1"); }
-  }
-  if (!nv && r.nat) {
-    if (tipo === "Laranja") porque.push("natural, mas laranja de maceração: sem desconto");
-    else { fim -= 1.5; ini = Math.max(0, ini - 0.5); porque.push("vinho natural (pouco sulfito): −1,5 no fim, abre antes"); }
-  }
-  if (!nv && r.abv != null) {
-    if (tipo === "Tinto" && r.abv >= 14.5) { fim += 0.5; porque.push("tinto encorpado (14,5%+): +0,5"); }
-    else if ((tipo === "Branco" || tipo === "Rosé") && r.abv <= 11.5) { fim -= 0.5; porque.push("branco leve (até 11,5%): −0,5"); }
-  }
-  ini = Math.max(0, ini);
-  fim = Math.max(ini + 1, fim);
-  const zona = zonaDe(r);
-  if (zona === "ambiente") { fim = ini + (fim - ini) * 0.78; porque.push("na adega ambiente: janela 22% mais curta"); }
-  else if (zona === "mista") { fim = ini + (fim - ini) * 0.88; porque.push("parte na adega ambiente: janela 12% mais curta"); }
-  fim = Math.max(ini + 1, fim);
-
-  const idade = HOJE_ANO - safra;
-  let status;
-  if (idade < ini) status = "guardar";
-  else if (idade > fim) status = "passou";
-  else if (fim - idade <= 1.5) status = "ultimo";
-  else status = "ponto";
-  return { safra: nv ? null : safra, nv, zona, ini, fim, idade, status, porque,
-    anoIni: safra + ini, anoFim: safra + fim, faltam: ini - idade, sobram: fim - idade, passou: idade - fim };
+// potencial de guarda, 0 a 3
+function potencial(r, porque) {
+  const nome = r.n || "", c = r.c, ps = [];
+  // preço em escala logarítmica: 70 → 0,2 · 150 → 1 · 300 → 1,8 · 600 → 2,5
+  const qp = r.v > 0 ? lim(0.2 + 0.75 * Math.log2(r.v / 70), 0, 3) : null, qv = r.viv != null ? lim(1 + (r.viv - 3.9) * 2.8, 0, 3) : null;
+  let q = qp != null && qv != null ? 0.45 * qp + 0.55 * qv : qp != null || qv != null ? 0.7 * (qp ?? qv) + 0.3 : 0.9;
+  if (qp != null) ps.push(`R$ ${Math.round(r.v)}`);
+  if (qv != null) ps.push(`Vivino ${num(r.viv)}`);
+  const mais = (d, t) => { q += d; ps.push(t); };
+  const rg = (r.reg || []).find((x) => REGIAO_GUARDA.has(x)), rj = (r.reg || []).find((x) => REGIAO_JOVEM.has(x));
+  if (rg) mais(0.3, `região de guarda (${rg})`); else if (rj) mais(-0.5, `região de vinho jovem (${rj})`);
+  // só vale onde a palavra é regulada por lei
+  if (c === "Spain") { if (/gran reserva/i.test(nome)) mais(0.8, "gran reserva"); else if (/\breserva\b/i.test(nome)) mais(0.5, "reserva"); else if (/crianza/i.test(nome)) mais(0.2, "crianza"); }
+  else if (c === "Italy" && /riserva/i.test(nome)) mais(0.4, "riserva");
+  else if (c === "France" && /grand cru|premier cru|1er cru/i.test(nome)) mais(0.6, "grand/premier cru");
+  else if (c === "Portugal" && /garrafeira|\breserva\b/i.test(nome)) mais(0.3, "reserva/garrafeira");
+  if (VINHA.test(nome)) mais(0.2, "vinha velha ou parcela única");
+  q = lim(q, 0, 3);
+  porque.push(`potencial ${q < 0.7 ? "simples" : q < 1.5 ? "médio" : q < 2.3 ? "alto" : "muito alto"}${ps.length ? `: ${ps.join(", ")}` : " por falta de preço e nota: usei a média"}`);
+  return q;
 }
 
-// 0 = abrir já … 5 = guardar por anos (para ordenar a lista)
+export function janelaDe(r) {
+  const hoje = agora(), nome = r.n || "", texto = `${nome} ${r.com || ""}`, tipo = r.k || "Sem tipo", uvas = r.g || [], porque = [];
+  const entrada = anoDe(r.pur) ?? anoDe(r.ct), colheita = SUL.has(r.c) ? 0.2 : 0.7;
+  const temSafra = /^(19|20)\d{2}$/.test(String(r.s || ""));
+  let base = temSafra ? +r.s + colheita : null;                // ano em que o relógio começa
+  let nv = false, estim = false, estilo = false, c;             // nv: conta da compra · estim: safra suposta
+  const daCompra = () => { nv = true; base = entrada; };
+
+  if (FRUTA.test(nome)) {
+    daCompra(); if (base == null) return null;
+    estilo = true; c = [0, 0, 2]; porque.push("vinho de fruta: feito para beber em até 2 anos da compra");
+  } else if (tipo === "Fortificado") {
+    estilo = true;
+    if (MADEIRA.test(`${nome} ${(r.reg || []).join(" ")}`)) { daCompra(); c = [0, 0, 50]; porque.push("Madeira: praticamente não estraga"); }
+    else if (temSafra && /\bLBV\b|late bottled/i.test(texto)) { c = [4, 7, 18]; porque.push("Porto LBV: 4 a 18 anos da safra"); }
+    else if (temSafra && /vintage|maury|banyuls/i.test(`${nome} ${(r.reg || []).join(" ")}`)) { c = [6, 15, 40]; porque.push("fortificado vintage: evolui na garrafa por décadas"); }
+    else { daCompra(); c = [0, 0, 8]; porque.push("tawny/reserva já envelheceu no barril: pronto na compra, segura ~8 anos fechado"); }
+    if (base == null) return null;
+  } else if (tipo === "Espumante") {
+    estilo = true;
+    const meses = +(/(\d{2,3})\s*(?:meses|months)/i.exec(nome)?.[1] || /(\d{2,3})\s*(?:meses|months)[^.;]{0,25}(?:borras|aut[óo]lise|lees|lias)/i.exec(texto)?.[1] || 0), trad = ESP_TRAD.test(texto) || meses >= 12, q = potencial(r, porque);
+    if (ESP_JOVEM.test(nome)) { if (!temSafra) daCompra(); c = [0, 0, 2.5]; porque.unshift("espumante doce ou charmat: a graça é o frescor, até 2,5 anos"); }
+    else if (trad) {
+      // o tempo sobre as borras protege: o relógio só anda depois que a garrafa sai de lá
+      const saida = base != null ? base + (meses ? meses / 12 : 1.5) + 0.3 : null;
+      if (saida != null && saida <= hoje + 0.1) base = saida; else daCompra();
+      c = [0, 0.3, 3 + 1.6 * q]; porque.unshift(`espumante de método tradicional${meses ? `, ${meses} meses sobre as borras` : ""}: conta ${nv ? "da compra" : "de quando saiu das borras"}`);
+    } else { if (!temSafra) daCompra(); c = [0, 0.3, 3 + 0.7 * q]; porque.unshift("espumante sem método declarado: melhor em até 3 ou 4 anos"); }
+    if (base == null) return null;
+  } else {
+    if (base == null) {
+      if (entrada == null) return null;
+      estim = true; base = Math.floor(entrada) - (tipo === "Tinto" ? 2 : 1) + colheita;
+      porque.push(`safra não informada: supus ${Math.floor(base)}, pela data de compra`);
+    }
+    let q = potencial(r, porque);
+    const nobre = NOBRE.test(texto);
+    if (nobre || DOCES.test(texto)) {
+      estilo = true;
+      q = lim(q + (nobre ? 0.4 : -0.2), 0, 3); c = curva(DOCE, 0, q);
+      porque.unshift(nobre ? "doce de uva botritizada ou congelada: açúcar e acidez seguram por décadas" : "vinho doce: o açúcar conserva, dura mais que um seco");
+    } else {
+      const tinto = tipo === "Tinto" || tipo === "Sem tipo", tab = tinto ? EST_TINTO : EST_BRANCO;
+      const conh = uvas.filter((g) => tab.has(g));
+      let e = conh.length ? media(conh.map((g) => tab.get(g))) : tinto ? 1 : 0.6;
+      estilo = conh.length > 0;
+      const quais = conh.length ? conh.slice(0, 3).join(", ") : "casta não informada ou sem referência: usei a média";
+      if (tinto) {
+        if (r.abv != null) e += lim((r.abv - 13.8) * 0.12, -0.25, 0.2);
+        c = curva(TINTO, e, q); porque.unshift(`tinto de estrutura ${e < 0.6 ? "leve" : e < 1.35 ? "média" : "firme"} (${quais})`);
+      } else if (tipo === "Laranja") { c = curva(LARANJA, e, q); porque.unshift(`laranja (${quais}): o tanino das cascas ajuda a guardar`); }
+      else if (tipo === "Rosé") { c = curva(ROSE, 0, q); porque.unshift("rosé: melhor jovem"); estilo = true; }
+      else { c = curva(BRANCO, e, q); porque.unshift(`branco ${e < 0.5 ? "fresco" : e < 1.2 ? "de corpo médio" : "longevo"} (${quais})`); }
+    }
+    if (r.nat && tipo !== "Laranja") { c = [c[0] * 0.8, c[1] * 0.85, c[2] * 0.85]; porque.push("natural, com pouco sulfito: janela 15% mais curta"); }
+    if (/\b375\s*ml|meia garrafa|half bottle/i.test(texto)) { c = c.map((x) => x * 0.85); porque.push("meia garrafa evolui mais rápido: 15% mais curta"); }
+  }
+
+  // idades viram anos do calendário; a partir da entrada, a adega ambiente acelera o relógio
+  const zona = zonaDe(r), ritmo = RITMO[zona] || 1, desde = Math.max(base, entrada ?? hoje);
+  const ano = (idade) => { const y = base + idade; return y <= desde ? y : desde + (y - desde) / ritmo; };
+  const anoIni = ano(c[0]), anoAuge = ano(c[1]), anoFim = Math.max(ano(c[2]), anoIni + 1);
+  const reta = lim((anoFim - anoIni) * 0.3, 0.6, 4), anoAugeFim = Math.max(anoFim - reta, anoAuge);
+  if (ritmo > 1) porque.push(`${zona === "mista" ? "parte na" : "na"} adega ambiente desde a compra: envelhece mais rápido`);
+  // quanto ganharia indo hoje para a climatizada
+  const ganhoCli = zona === "ambiente" && anoFim > hoje ? (anoFim - hoje) * (ritmo - 1) : 0;
+
+  const status = hoje < anoIni ? "guardar" : hoje > anoFim ? "passou" : hoje >= anoAugeFim ? "ultimo" : hoje < anoAuge ? "cedo" : "ponto";
+  // margem: maior quando falta o que mais pesa
+  const falta = [!temSafra && !nv && "safra", !estilo && "uvas", r.v == null && "preço", r.viv == null && "Vivino"].filter(Boolean);
+  const pts = (temSafra || nv ? 2 : 0) + (estilo ? 1 : 0) + (r.v != null ? 0.5 : 0) + (r.viv != null ? 0.5 : 0);
+  const conf = pts >= 3.5 ? "alta" : pts >= 2.5 ? "média" : "baixa";
+  const margem = Math.max(1, Math.round((anoFim - anoIni) * { alta: 0.18, "média": 0.25, baixa: 0.35 }[conf]));
+  return { safra: temSafra && !nv ? +r.s : null, nv, estim, zona, status, porque, conf, margem, falta, ganhoCli, idade: hoje - base,
+    anoIni, anoAuge, anoAugeFim, anoFim, faltam: anoIni - hoje, sobram: anoFim - hoje, passou: hoje - anoFim };
+}
+
+// ordem de abrir: 0 ou menos = já; quanto maior, mais dá para esperar
 export function urgencia(j) {
-  if (!j) return 2.5;
+  if (!j) return 3.5;
   if (j.status === "passou") return -j.passou;
-  if (j.status === "ultimo") return 1 + j.sobram / 10;
-  if (j.status === "ponto") return 2 + j.sobram / 10;
+  if (j.status === "ultimo") return 1 + Math.min(0.9, j.sobram / 10);
+  if (j.status === "ponto") return 2 + Math.min(0.9, (j.sobram) / 30);
+  if (j.status === "cedo") return 3 + Math.min(0.9, j.sobram / 40);
   return 4 + j.faltam / 10;
 }

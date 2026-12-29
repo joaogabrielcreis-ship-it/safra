@@ -11,7 +11,7 @@ const S = {
   wines: [], trips: [], tripBy: new Map(), readAt: null, opts: null,
   view: "adega",
   f: { q: "", kind: null, status: null, zone: null, sort: "urg" },
-  zone: "CLI", color: "tipo", move: null, flash: null,
+  zone: "CLI", color: "tipo", move: null, flash: null, abrirPor: "fase",
 };
 const PIN_KEY = "cellar-pin", CACHE_KEY = "cellar-cache-v1", OPTS_KEY = "cellar-opts-v1";
 const store = {
@@ -41,7 +41,7 @@ const KIND_VAR = { Tinto: "--k-tinto", Branco: "--k-branco", Laranja: "--k-laran
 const LIGHT_KINDS = new Set(["Branco", "Rosé", "Espumante"]);
 const KIND_LIST = ["Tinto", "Branco", "Laranja", "Rosé", "Espumante", "Fortificado"];
 const KIND_EN = { Tinto: "Red", Branco: "White", Laranja: "Orange", "Rosé": "Rosé", Espumante: "Sparkling", Fortificado: "Fortified" };
-const ST_VAR = { passou: "--crit", ultimo: "--warn", ponto: "--good", guardar: "--keep" };
+const ST_VAR = { passou: "--crit", ultimo: "--warn", ponto: "--good", cedo: "--soon", guardar: "--keep" };
 const PT = { Argentina: "Argentina", Spain: "Espanha", Portugal: "Portugal", France: "França", Brazil: "Brasil", Chile: "Chile", Italy: "Itália", "United States": "EUA",
   Germany: "Alemanha", China: "China", "South Africa": "África do Sul", Austria: "Áustria", Uruguay: "Uruguai", Israel: "Israel", Greece: "Grécia", Slovenia: "Eslovênia",
   Romania: "Romênia", Moldova: "Moldávia", Peru: "Peru", Croatia: "Croácia", "New Zealand": "Nova Zelândia", Mexico: "México", "Czech Republic": "Tchéquia",
@@ -280,6 +280,21 @@ function positionProblems() {
     }
     if (w.pos.length > nBottles(w)) why.push(`${garrafasTxt(nBottles(w))}, mas ${w.pos.length} vãos marcados`);
     if (why.length) out.push([w, why.join(" · ")]);
+  }
+  return out;
+}
+// o que mais ganha indo da ambiente para a climatizada: num vão livre ou no lugar de um tinto que está para ser aberto
+function trocasDeAdega() {
+  const occ = occupancy(), livres = codesOf("CLI").filter((c) => !occ.has(c)), tops = new Set(topCodes("AMB")), out = [];
+  const sobe = cellar().filter((w) => w.j?.ganhoCli >= 1.2 && !w.pos.every((c) => tops.has(c))).sort((a, b) => b.j.ganhoCli - a.j.ganhoCli);
+  const desce = cellar().filter((w) => w.j && w.k === "Tinto" && (w.v || 0) < 250 && w.pos.length === 1 && w.pos[0].startsWith("CLI") && ["passou", "ultimo", "ponto"].includes(w.j.status) && w.j.sobram < 3.5)
+    .sort((a, b) => a.j.sobram - b.j.sobram);
+  for (const w of sobe) {
+    if (out.length === 3) break;
+    const de = w.pos.find((c) => c.startsWith("AMB") && !tops.has(c));
+    if (livres.length) out.push({ w, de, para: livres.shift() });
+    else if (desce.length) { const x = desce.shift(); out.push({ w, de, para: x.pos[0], x }); }
+    else break;
   }
   return out;
 }
@@ -528,9 +543,9 @@ function renderAdega() {
       <div class="big">${garrafas}</div><div class="lbl">garrafas em ${all.length} rótulos</div>
       <div class="statusbar">${stTot.map(([st, n]) => `<i style="width:${(n / garrafas) * 100}%;background:var(${ST_VAR[st]})"></i>`).join("")}</div>
       <div class="row">
-        <div><b>${cnt("ponto") + cnt("ultimo")}</b>no ponto</div>
-        <div><b>${cnt("passou")}</b>passaram</div>
-        <div><b>${cnt("guardar")}</b>guardar</div>
+        <div><b>${cnt("passou") + cnt("ultimo")}</b>abrir logo</div>
+        <div><b>${cnt("ponto")}</b>no auge</div>
+        <div><b>${cnt("cedo") + cnt("guardar")}</b>podem esperar</div>
         ${valor ? `<div><b>${brl(valor)}</b>na adega</div>` : ""}
       </div></div>`}
     ${f.q || f.kind || f.zone || f.status ? "" : completeCard()}
@@ -601,18 +616,47 @@ function renderAbrir() {
   const semSafra = all.filter((w) => !w.j);
   const HINT = {
     passou: "Pela estimativa já passaram da janela. Abra logo — muitos ainda estão bons.",
-    ultimo: "Na reta final da janela: menos de um ano e meio pela frente.",
-    ponto: "Dentro da janela, com folga.",
-    guardar: "Ainda jovens para o estilo.",
+    ultimo: "O auge já ficou para trás. Ainda bons, mas só perdem daqui para a frente.",
+    ponto: "Na melhor fase. Em cima, os que saem do auge primeiro.",
+    cedo: "Já dá para abrir, mas ainda melhoram com o tempo.",
+    guardar: "Fechados demais para abrir agora.",
   };
-  root.innerHTML = tonightCard() + groups.map((g) => g.rows.length ? `
+  const porFase = groups.map((g) => g.rows.length ? `
     <div class="sect"><h2><span class="pill st-${g.st}"><i></i>${JAN_LABEL[g.st]}</span></h2><span>${garrafasTxt(g.rows.reduce((s, w) => s + nBottles(w), 0))}</span></div>
     <p class="note" style="margin-top:-4px">${HINT[g.st]}</p>
-    <div class="list">${g.rows.map((w) => wineRow(w)).join("")}</div>` : "").join("")
+    <div class="list">${g.rows.map((w) => wineRow(w)).join("")}</div>` : "").join("");
+  root.innerHTML = tonightCard()
+    + `<div class="seg glass" style="margin-top:18px"><button data-por="fase" aria-pressed="${S.abrirPor === "fase"}">Por fase</button><button data-por="ano" aria-pressed="${S.abrirPor === "ano"}">Por ano</button></div>`
+    + (S.abrirPor === "ano" ? planoPorAno(all) : porFase)
     + (semSafra.length ? `<div class="sect"><h2>Sem safra</h2><span>${semSafra.length}</span></div><div class="list">${semSafra.map((w) => wineRow(w)).join("")}</div>` : "")
-    + `<p class="note">A janela é estimada pelo estilo do vinho — tipo, casta, região, safra, preço, nota, menções no rótulo, se é natural e onde a garrafa está guardada. Toque num vinho para ver o porquê.</p>`;
+    + `<p class="note">A janela é uma estimativa pelo estilo: tipo, casta, safra, região, preço, Vivino e onde a garrafa está guardada. Toque num vinho para ver o porquê e a margem de erro.</p>`;
   bindRows(root);
+  $$("[data-por]", root).forEach((b) => b.onclick = () => { S.abrirPor = b.dataset.por; renderAbrir(); });
   bindTonight(root, renderAbrir);
+}
+const anoAgora = () => { const d = new Date(); return d.getFullYear() + d.getMonth() / 12 + d.getDate() / 365; };
+// em que ano abrir cada vinho: o último ano do auge. Quem já saiu do auge entra em "Agora"
+function planoPorAno(all) {
+  const now = anoAgora(), y0 = Math.floor(now), MAX = y0 + 8, by = new Map();
+  for (const w of all) {
+    if (!w.j) continue;
+    const k = w.j.status === "passou" || w.j.status === "ultimo" ? 0 : Math.min(MAX, Math.floor(w.j.anoAugeFim));
+    by.set(k, [...(by.get(k) || []), w]);
+  }
+  const anos = [...by.keys()].sort((a, b) => a - b); if (!anos.length) return "";
+  const soma = (rows) => rows.reduce((s, w) => s + nBottles(w), 0), top = Math.max(...[...by.values()].map(soma));
+  // ritmo que dá conta de tudo dentro do auge: o ponto mais apertado da fila
+  let cum = 0, ritmo = 0, ate = y0;
+  for (const w of all.filter((x) => x.j).sort((a, b) => a.j.anoAugeFim - b.j.anoAugeFim)) {
+    cum += nBottles(w); const r = cum / Math.max(1, w.j.anoAugeFim - now);
+    if (r > ritmo) { ritmo = r; ate = Math.max(y0 + 1, Math.floor(w.j.anoAugeFim)); }
+  }
+  const d365 = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10);
+  const casa = S.wines.filter((w) => w.tag === "Had" && w.srv !== "Taça" && w.had >= d365 && /^casa$/i.test((w.ven || "").trim())).length;
+  const preciso = Math.ceil(ritmo);
+  return `<p class="note">Ano em que cada vinho sai do auge: abra até lá. O trecho mais puxado vai até ${ate}: cerca de <b>${preciso} garrafas por ano</b>${by.has(0) ? `, contando ${soma(by.get(0))} que já ${soma(by.get(0)) === 1 ? "saiu" : "saíram"} do auge` : ""}.${casa ? ` Nos últimos 12 meses você registrou ${garrafasTxt(casa)} em casa${casa >= preciso ? ", então dá conta" : ""}.` : ""}</p>
+    <div class="card plano">${anos.map((k) => { const rows = by.get(k).sort((a, b) => urgencia(a.j) - urgencia(b.j) || a.j.anoAugeFim - b.j.anoAugeFim), n = soma(rows);
+      return `<details class="yr"><summary><span class="y">${k === 0 ? "Agora" : k === MAX ? `${k}+` : k}</span><span class="b"><i style="width:${(n / top) * 100}%;background:var(${k === 0 ? "--warn" : "--good"})"></i></span><span class="n">${n}</span></summary><div>${rows.map((w) => wineRow(w)).join("")}</div></details>`; }).join("")}</div>`;
 }
 
 /* ================= FICHA ================= */
@@ -666,17 +710,23 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet
 
 function janelaBlock(w) {
   const j = w.j;
-  if (!j) return isCellar(w) ? `<div class="jan"><span class="pill st-none">sem safra</span><p class="note" style="margin:6px 0 0">Sem safra não dá para estimar a janela.</p></div>` : "";
-  const a = Math.floor(j.anoIni), b = Math.ceil(j.anoFim);
-  const lo = Math.min(j.safra || a, a) , hi = Math.max(b, new Date().getFullYear() + 1);
-  const pct = (x) => ((x - lo) / (hi - lo)) * 100;
-  const now = new Date().getFullYear() + new Date().getMonth() / 12;
-  const txt = j.status === "guardar" ? `Começa a abrir em ${Math.round(j.anoIni)}` : j.status === "passou" ? `Janela até ~${Math.round(j.anoFim)}` : `Bom até ~${Math.round(j.anoFim)}`;
+  if (!j) return isCellar(w) ? `<div class="jan"><span class="pill st-none">sem safra</span><p class="note" style="margin:6px 0 0">Sem safra nem data de compra não dá para estimar a janela.</p></div>` : "";
+  const now = anoAgora(), ate = (x) => Math.floor(x), de = (x) => (x <= now ? Math.floor(x) : Math.round(x));   // o que já começou não pode aparecer como ano que vem
+  const lo = Math.min(j.safra || 9999, Math.floor(j.anoIni), Math.floor(now)), hi = Math.max(Math.ceil(j.anoFim), Math.floor(now) + 1);
+  const pct = (x) => Math.min(100, Math.max(0, ((x - lo) / (hi - lo)) * 100));
+  const auge = de(j.anoAuge) >= ate(j.anoAugeFim) ? `${ate(j.anoAugeFim)}` : `${de(j.anoAuge)} a ${ate(j.anoAugeFim)}`;
+  const txt = { guardar: `Espere até ${de(j.anoIni)}`, cedo: `Melhora até ${de(j.anoAuge)}`, ponto: `No auge até ${ate(j.anoAugeFim)}`,
+    ultimo: `Abra até ${ate(j.anoFim)}`, passou: `Abra logo: ia até ${ate(j.anoFim)}` }[j.status];
+  const n = nBottles(w), abrirEm = Math.max(now, j.anoAuge);
+  const dica = n > 1 && !["passou", "ultimo"].includes(j.status) && ate(j.anoAugeFim) > Math.floor(abrirEm)
+    ? `São ${n} garrafas: abra a primeira ${abrirEm > now + 0.5 ? `em ${de(abrirEm)}` : "agora"} e a última até ${ate(j.anoAugeFim)}, para acompanhar a evolução.` : "";
   return `<div class="jan">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">${statusPill(w)}<span style="font-size:13px;color:var(--ink2)">${txt}</span></div>
-    <div class="bar"><div class="win" style="left:${pct(j.anoIni)}%;width:${pct(j.anoFim) - pct(j.anoIni)}%"></div><div class="now" style="left:calc(${Math.min(100, pct(now))}% - 1px)"></div></div>
-    <div class="years"><span>${lo}</span><span>${Math.round(j.anoIni)}–${Math.round(j.anoFim)}</span><span>${hi}</span></div>
-    <details><summary>Por que essa janela</summary><ul>${j.porque.map((p) => `<li>${esc(p)}</li>`).join("")}</ul></details></div>`;
+    <div class="bar"><div class="win" style="left:${pct(j.anoIni)}%;width:${pct(j.anoFim) - pct(j.anoIni)}%"></div><div class="peak" style="left:${pct(j.anoAuge)}%;width:${Math.max(2, pct(j.anoAugeFim) - pct(j.anoAuge))}%"></div><div class="now" style="left:calc(${pct(now)}% - 2px)"></div></div>
+    <div class="years"><span>${lo}</span><span>auge ${auge}</span><span>${hi}</span></div>
+    ${dica ? `<p class="dica">${dica}</p>` : ""}
+    <p class="conf">Estimativa pelo estilo: pode variar cerca de ${j.margem} ${j.margem >= 2 ? "anos" : "ano"} para mais ou para menos.${j.falta.length ? ` Fica mais certa preenchendo ${j.falta.join(", ").replace(/, ([^,]*)$/, " e $1")}.` : ""}</p>
+    <details><summary>Por que essa janela</summary><ul>${j.porque.map((p) => `<li>${esc(p)}</li>`).join("")}${j.ganhoCli >= 1 ? `<li>na climatizada duraria cerca de ${Math.round(j.ganhoCli)} ${Math.round(j.ganhoCli) === 1 ? "ano" : "anos"} a mais</li>` : ""}</ul></details></div>`;
 }
 
 function openWine(w, ctxCode) {
@@ -913,7 +963,7 @@ function renderMapa() {
   const used = codes.filter((c) => occ.has(c)).length;
   const semLugar = cellar().reduce((s, w) => s + unplaced(w), 0);
   const mvW = S.move && byId(S.move.id);
-  const bad = positionProblems();
+  const bad = positionProblems(), trocas = S.move || S.f.hl ? [] : trocasDeAdega();
   let rack = "";
   if (!Z.profile) {
     rack = `<div class="rack"><span></span>${[...Array(Z.cols)].map((_, c) => `<span class="lab">${LETTERS[c]}</span>`).join("")}`;
@@ -939,6 +989,9 @@ function renderMapa() {
     ${Z.profile ? `<p class="note">Embaixo da escada: a coluna A é a da parede; o número é a altura contando de baixo.</p>` : `<p class="note">A prateleira 1 é a de baixo, encostada no cesto.</p>`}
     ${bad.length ? `<div class="sect"><h2 style="font-size:15px">Conferir posição</h2><span>${bad.length}</span></div>
       <div class="list">${bad.map(([w, why]) => `<button class="wine" data-id="${w.id}">${bottleIcon(w)}<span><span class="nm">${esc(w.n)}</span><span class="meta" style="white-space:normal">${esc(why)}</span></span></button>`).join("")}</div>` : ""}
+    ${trocas.length ? `<div class="sect"><h2 style="font-size:15px">Vale trocar de adega</h2><span>${trocas.length}</span></div>
+      <div class="card trocas">${trocas.map((t, i) => { const g = Math.round(t.w.j.ganhoCli * 2) / 2; return `<div class="troca"><div><strong>${esc(t.w.n)}</strong><p class="m">${t.de} → ${t.para}: dura cerca de ${String(g).replace(".", ",")} ${g >= 2 ? "anos" : "ano"} a mais na climatizada.${t.x ? ` No lugar dele vai ${esc(t.x.n)}, que é para abrir ${Math.floor(t.x.j.anoFim) <= Math.floor(anoAgora()) ? "logo" : `até ${Math.floor(t.x.j.anoFim)}`}.` : ""}</p></div><button class="btn small" data-troca="${i}">${t.x ? "Trocar" : "Mover"}</button></div>`; }).join("")}</div>
+      <p class="note">Toque depois de mudar as garrafas de lugar. O app grava os dois vãos no Notion.</p>` : ""}
     ${semLugar ? `<div class="sect"><h2 style="font-size:15px">Sem posição</h2><span>${garrafasTxt(semLugar)}</span></div>
       <div class="list">${cellar().filter(unplaced).map((w) => wineRow(w)).join("")}</div>
       <p class="note">Toque num vinho e em “Escolher posição”, ou toque num vão livre do desenho.</p>` : ""}`;
@@ -951,6 +1004,10 @@ function renderMapa() {
   $$(".seg button", root).forEach((b) => b.onclick = () => { S.zone = b.dataset.z; renderMapa(); });
   $$("[data-cm]", root).forEach((b) => b.onclick = () => { S.color = b.dataset.cm; renderMapa(); });
   if (!live) liveSearch($(".search input", root), (v) => { S.f.hl = v; renderMapa(); });
+  $$("[data-troca]", root).forEach((b) => b.onclick = () => {
+    const { w, x, de, para } = trocas[+b.dataset.troca];
+    savePositions([{ id: w.id, remove: [de], add: [para] }, ...(x ? [{ id: x.id, remove: [para], add: [de] }] : [])], x ? `Trocados: ${de} ⇄ ${para}` : `${de} → ${para}`);
+  });
   $$(".slot", root).forEach((b) => b.onclick = () => onSlot(b.dataset.code, occ));
   bindRows(root);
   if (S.flash) {
@@ -1170,7 +1227,7 @@ function renderNovo(root) {
 const COOL_KINDS = new Set(["Branco", "Espumante", "Rosé", "Laranja"]);
 function suggestSlot(w, exclude = []) {
   const j = w.j !== undefined ? w.j : janelaDe(w);
-  const cool = !j || j.status === "guardar" || COOL_KINDS.has(w.k) || (w.v || 0) >= 250;
+  const cool = !j || j.status === "guardar" || j.status === "cedo" || COOL_KINDS.has(w.k) || (w.v || 0) >= 250;
   const occ = occupancy();
   for (const z of cool ? ["CLI", "AMB"] : ["AMB", "CLI"]) {
     const free = codesOf(z).filter((c) => !occ.has(c) && !exclude.includes(c));
@@ -1195,8 +1252,9 @@ function pickTonight(o) {
     let sc = 0; const why = [];
     const st = w.j?.status;
     if (st === "passou") { sc += 40; why.push("passou do ponto: melhor abrir logo"); }
-    else if (st === "ultimo") { sc += 30; why.push("nos últimos anos da janela"); }
-    else if (st === "ponto") { sc += 15; why.push("no ponto"); }
+    else if (st === "ultimo") { sc += 30; why.push(`passou do auge: abrir até ${Math.floor(w.j.anoFim)}`); }
+    else if (st === "ponto") { sc += 18; why.push(`no auge até ${Math.floor(w.j.anoAugeFim)}`); }
+    else if (st === "cedo") { sc -= 5; why.push(`já abre, mas melhora até ${Math.round(w.j.anoAuge)}`); }
     else if (st === "guardar") { sc -= 30; }
     const f = FOOD[o.food];
     if (f) {
@@ -1215,7 +1273,7 @@ function pickTonight(o) {
 // sorteio: qualquer vinho da adega que respeite os filtros marcados, menos os que ainda são para guardar
 function luckyPool(o) {
   const f = FOOD[o.food], b = BUDGET[o.budget];
-  return cellar().filter((w) => w.j?.status !== "guardar" && (!o.kind || w.k === o.kind)
+  return cellar().filter((w) => !["guardar", "cedo"].includes(w.j?.status) && (!o.kind || w.k === o.kind)
     && (!f || (f.kinds[w.k] || 0) >= 0) && (!b || w.v == null || b.ok(w.v)));
 }
 function sortear(o) {
