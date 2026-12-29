@@ -25,8 +25,8 @@ const store = {
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const ZONES = {
   CLI: { label: "Climatizada", cols: 5, rows: 5, basket: 7 },
-  // top: colunas que têm um vão de apoio em cima do último tijolo, pela metade (hoje, todas)
-  AMB: { label: "Ambiente", profile: [6, 6, 6, 6, 6, 5, 4, 3, 3, 2, 2, 1, 1], top: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
+  // top: colunas que têm um vão de apoio em cima do último tijolo, pela metade (em B e D não cabe)
+  AMB: { label: "Ambiente", profile: [6, 6, 6, 6, 6, 5, 4, 3, 3, 2, 2, 1, 1], top: [0, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
 };
 // vãos de apoio: aceitam garrafa, mas não entram na contagem nem nas sugestões (só cabem garrafas pequenas)
 const topCodes = (z) => (ZONES[z].top || []).map((c) => codeOf(z, c, ZONES[z].profile[c]));
@@ -466,12 +466,14 @@ function statusPill(w) {
   return `<span class="pill st-${j.status}"><i></i>${JAN_LABEL[j.status]}</span>`;
 }
 // na lista a etiqueta é curta (a cor diz a fase, o ano diz até quando); na ficha vai por extenso
+function quandoCurto(j) {
+  const now = anoAgora(), ate = Math.floor, de = (x) => (x <= now ? Math.floor(x) : Math.round(x));
+  return { passou: "abrir já", ultimo: `até ${ate(j.anoFim)}`, ponto: `até ${ate(j.anoAugeFim)}`, cedo: `auge ${de(j.anoAuge)}`, guardar: `em ${de(j.anoIni)}` }[j.status];
+}
 function shortPill(w) {
   const j = w.j;
   if (!j) return `<span class="pill st-none">sem safra</span>`;
-  const now = anoAgora(), ate = Math.floor, de = (x) => (x <= now ? Math.floor(x) : Math.round(x));
-  const t = { passou: "abrir já", ultimo: `até ${ate(j.anoFim)}`, ponto: `até ${ate(j.anoAugeFim)}`, cedo: `auge ${de(j.anoAuge)}`, guardar: `em ${de(j.anoIni)}` }[j.status];
-  return `<span class="pill st-${j.status}" title="${JAN_LABEL[j.status]}"><i></i><span class="vh">${JAN_LABEL[j.status]}: </span>${t}</span>`;
+  return `<span class="pill st-${j.status}" title="${JAN_LABEL[j.status]}"><i></i><span class="vh">${JAN_LABEL[j.status]}: </span>${quandoCurto(j)}</span>`;
 }
 // segunda linha: só o que o nome ainda não diz, com o mais útil primeiro
 function rowMeta(w) {
@@ -669,13 +671,14 @@ function renderAbrir() {
     <p class="note" style="margin-top:-4px">${HINT[g.st]}</p>
     <div class="list">${g.rows.map((w) => wineRow(w)).join("")}</div>` : "").join("");
   root.innerHTML = tonightCard()
-    + `<div class="seg glass" style="margin-top:18px"><button data-por="fase" aria-pressed="${S.abrirPor === "fase"}">Por fase</button><button data-por="ano" aria-pressed="${S.abrirPor === "ano"}">Por ano</button></div>`
-    + (S.abrirPor === "ano" ? planoPorAno(all) : porFase)
+    + `<div class="seg glass" style="margin-top:18px"><button data-por="fase" aria-pressed="${S.abrirPor === "fase"}">Por fase</button><button data-por="ano" aria-pressed="${S.abrirPor === "ano"}">Por ano</button><button data-por="linha" aria-pressed="${S.abrirPor === "linha"}">Gráfico</button></div>`
+    + (S.abrirPor === "ano" ? planoPorAno(all) : S.abrirPor === "linha" ? linhaDoTempo(all) : porFase)
     + (semSafra.length ? `<div class="sect"><h2>Sem safra</h2><span>${semSafra.length}</span></div><div class="list">${semSafra.map((w) => wineRow(w)).join("")}</div>` : "")
     + `<p class="note">A janela é uma estimativa pelo estilo: tipo, casta, safra, região, preço, Vivino e onde a garrafa está guardada. Toque num vinho para ver o porquê e a margem de erro.</p>`;
   bindRows(root);
   $$("[data-por]", root).forEach((b) => b.onclick = () => { S.abrirPor = b.dataset.por; renderAbrir(); });
   bindTonight(root, renderAbrir);
+  if (S.abrirPor === "linha") bindLinha(root, all);
 }
 const anoAgora = () => { const d = new Date(); return d.getFullYear() + d.getMonth() / 12 + d.getDate() / 365; };
 // em que ano abrir cada vinho: o último ano do auge. Quem já saiu do auge entra em "Agora"
@@ -700,6 +703,63 @@ function planoPorAno(all) {
   return `<p class="note">Ano em que cada vinho sai do auge: abra até lá. O trecho mais puxado vai até ${ate}: cerca de <b>${preciso} garrafas por ano</b>${by.has(0) ? `, contando ${soma(by.get(0))} que já ${soma(by.get(0)) === 1 ? "saiu" : "saíram"} do auge` : ""}.${casa ? ` Nos últimos 12 meses você registrou ${garrafasTxt(casa)} em casa${casa >= preciso ? ", então dá conta" : ""}.` : ""}</p>
     <div class="card plano">${anos.map((k) => { const rows = by.get(k).sort((a, b) => urgencia(a.j) - urgencia(b.j) || a.j.anoAugeFim - b.j.anoAugeFim), n = soma(rows);
       return `<details class="yr"><summary><span class="y">${k === 0 ? "Agora" : k === MAX ? `${k}+` : k}</span><span class="b"><i style="width:${(n / top) * 100}%;background:var(${k === 0 ? "--warn" : "--good"})"></i></span><span class="n">${n}</span></summary><div>${rows.map((w) => wineRow(w)).join("")}</div></details>`; }).join("")}</div>`;
+}
+
+/* linha do tempo: uma barra por vinho (a janela), com o auge cheio; arrastar o ano mostra a adega naquele momento */
+const faseEm = (j, t) => t < j.anoIni ? "guardar" : t > j.anoFim ? "passou" : t >= j.anoAugeFim ? "ultimo" : t < j.anoAuge ? "cedo" : "ponto";
+const FASE_L = { passou: ["passou", "passaram"], ultimo: ["nos últimos anos", "nos últimos anos"], ponto: ["no auge", "no auge"], cedo: ["pode esperar", "podem esperar"], guardar: ["para guardar", "para guardar"] };
+function eixoLinha(all) {
+  const now = anoAgora(), y0 = Math.floor(now), fins = all.filter((w) => w.j).map((w) => w.j.anoFim).sort((a, b) => a - b);
+  // até onde vai a maioria; barras mais longas seguem para fora da borda
+  const hi = Math.min(y0 + 14, Math.max(y0 + 6, Math.ceil(fins[Math.floor(fins.length * 0.9)] || y0) + 1)), lo = y0 - 2;
+  return { now, y0, lo, hi, x: (y) => Math.min(100, Math.max(0, ((y - lo) / (hi - lo)) * 100)), t: (y) => (y <= y0 ? now : y + 0.5) };
+}
+function linhaDoTempo(all) {
+  const ws = all.filter((w) => w.j); if (!ws.length) return "";
+  const E = eixoLinha(all), passo = E.hi - E.lo > 9 ? 2 : 1, anos = [];
+  for (let y = E.y0; y < E.hi; y += passo) anos.push(y);
+  const ordem = (w) => (w.j.status === "passou" ? 0 : 1);
+  ws.sort((a, b) => ordem(a) - ordem(b) || a.j.anoAugeFim - b.j.anoAugeFim || a.j.anoFim - b.j.anoFim);
+  const trecho = (a, b) => `left:${E.x(a)}%;width:${Math.max(0, E.x(b) - E.x(a))}%`;
+  return `<p class="note">Cada barra é a janela de um vinho; a parte cheia é o auge. Arraste o ano para ver como a adega estará se nada for aberto até lá.</p>
+    <div class="linha" id="linha">
+      <div class="lt"><div class="ltop"><b id="ltAno"></b><span id="ltMsg"></span></div>
+        <div class="statusbar" id="ltBar"></div><div class="ltleg" id="ltLeg"></div>
+        <div class="eixo" id="ltEixo" role="slider" tabindex="0" aria-label="Ano" aria-valuemin="${E.y0}" aria-valuemax="${E.hi - 1}">
+          ${anos.map((y) => `<span style="left:${E.x(y === E.y0 ? E.now : y + 0.5)}%">${y === E.y0 ? "hoje" : passo > 1 ? `’${String(y).slice(2)}` : y}</span>`).join("")}<i id="ltPino"><svg class="i" viewBox="0 0 24 24"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg></i></div></div>
+      <div class="lrows"><div class="lgrid" aria-hidden="true">${anos.slice(1).map((y) => `<i style="left:${E.x(y)}%"></i>`).join("")}<i class="cur" id="ltCur"></i></div>
+        ${ws.map((w) => `<button class="lrow" data-id="${w.id}"><span class="ln"><span class="nm">${esc(w.n)}</span>${nBottles(w) > 1 ? `<span class="q">${nBottles(w)}×</span>` : ""}<span class="qd">${quandoCurto(w.j)}</span></span>
+          <span class="lb"><i class="win" style="${trecho(w.j.anoIni, w.j.anoFim)}"></i><i class="peak" style="${trecho(w.j.anoAuge, w.j.anoAugeFim)}"></i>${E.x(w.j.anoFim) === 0 ? `<i class="fora"></i>` : ""}</span></button>`).join("")}</div></div>`;
+}
+function bindLinha(root, all) {
+  const eixo = $("#ltEixo", root); if (!eixo) return;
+  const E = eixoLinha(all), rows = $$(".lrow", root).map((el) => [el, byId(el.dataset.id)]);
+  rows.forEach(([el, w]) => el.addEventListener("click", () => openWine(w)));
+  let ano = null;
+  const pinta = (y) => {
+    y = Math.min(E.hi - 1, Math.max(E.y0, y)); if (y === ano) return;
+    const antes = ano; ano = S.linhaAno = y;
+    const t = E.t(y), n = {}; let tot = 0;
+    for (const [el, w] of rows) { const f = faseEm(w.j, t); el.style.setProperty("--f", `var(${ST_VAR[f]})`); n[f] = (n[f] || 0) + nBottles(w); tot += nBottles(w); }
+    const on = JAN_ORDER.filter((f) => n[f]), rot = y === E.y0 ? "Hoje" : `Em ${y}`;
+    $("#ltAno", root).textContent = rot; $("#ltMsg", root).textContent = `${n.ponto || 0} de ${tot} no auge`;
+    $("#ltBar", root).innerHTML = on.map((f) => `<i style="width:${(n[f] / tot) * 100}%;background:var(${ST_VAR[f]})"></i>`).join("");
+    $("#ltLeg", root).innerHTML = on.map((f) => `<span><i style="background:var(${ST_VAR[f]})"></i><b>${n[f]}</b> ${FASE_L[f][n[f] === 1 ? 0 : 1]}</span>`).join("");
+    const x = E.x(t) + "%"; $("#ltPino", root).style.left = x; $("#ltCur", root).style.left = x;
+    eixo.setAttribute("aria-valuenow", y); eixo.setAttribute("aria-valuetext", `${rot}: ${on.map((f) => `${n[f]} ${FASE_L[f][n[f] === 1 ? 0 : 1]}`).join(", ")}`);
+    if (antes != null) haptic();
+  };
+  const doDedo = (e) => { const r = eixo.getBoundingClientRect(); pinta(Math.floor(E.lo + ((e.clientX - r.left) / r.width) * (E.hi - E.lo))); };
+  let arrasta = false;
+  eixo.addEventListener("pointerdown", (e) => { arrasta = true; try { eixo.setPointerCapture(e.pointerId); } catch {} doDedo(e); });
+  eixo.addEventListener("pointermove", (e) => { if (arrasta) doDedo(e); });
+  for (const ev of ["pointerup", "pointercancel"]) eixo.addEventListener(ev, () => { arrasta = false; });
+  eixo.addEventListener("keydown", (e) => {
+    const d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
+    const y = d ? ano + d : e.key === "Home" ? E.y0 : e.key === "End" ? E.hi - 1 : null;
+    if (y != null) { e.preventDefault(); pinta(y); }
+  });
+  pinta(S.linhaAno ?? E.y0);
 }
 
 /* ================= FICHA ================= */
