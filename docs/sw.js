@@ -1,6 +1,6 @@
 // Guarda o app no aparelho para abrir rápido e sem internet.
 // Os dados vêm de /api e nunca passam por este cache (o app guarda a última leitura sozinho).
-const VERSION = "safra-v20";
+const VERSION = "safra-v21";
 const SHELL = ["./", "index.html", "style.css", "app.js", "janela.js", "stats.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
@@ -12,14 +12,16 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.includes("/api/")) return;
-  // rede primeiro (pega versão nova), cache se estiver offline.
+  // rede primeiro (pega versão nova), cache se estiver offline ou se a rede demorar mais de 4 s (sinal fraco).
   // "no-cache" confere com o GitHub Pages a cada vez: sem isso o navegador usa a cópia de até 10 min e a versão nova demora a aparecer
-  e.respondWith(
-    fetch(e.request, { cache: "no-cache" }).then((res) => {
-      if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); }
-      return res;
-    }).catch(() => caches.match(e.request).then((r) => r || caches.match("index.html")))
-  );
+  const net = fetch(e.request, { cache: "no-cache" }).then(async (res) => {
+    if (res.ok) { const copy = res.clone(); const c = await caches.open(VERSION); await c.put(e.request, copy); }
+    return res;
+  });
+  const saved = () => caches.match(e.request).then((r) => r || (e.request.mode === "navigate" ? caches.match("index.html") : undefined));
+  const slow = new Promise((ok) => setTimeout(ok, 4000)).then(saved).then((r) => r || net);
+  e.respondWith(Promise.race([net, slow]).catch(async () => (await saved()) || Response.error()));
+  e.waitUntil(net.catch(() => {}));
 });
 
 // avisos no celular (Web Push)

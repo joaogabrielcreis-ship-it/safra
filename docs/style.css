@@ -421,3 +421,8 @@ details.more[open]{padding-bottom:14px}
 .slot.apoio.target{background:var(--accent-soft)}
 .slot.apoio .c{font-size:8px}
 .slot.apoio .w{display:none}
+
+/* ---------- v21 ---------- */
+.toast{width:max-content}          /* sem isso, o left:50% espremia o aviso na metade da tela */
+.outbox{z-index:27;box-sizing:border-box;max-width:calc(100vw - 32px)}
+.outbox.bad{color:var(--crit)}

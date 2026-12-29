@@ -19,7 +19,7 @@ const int = (v) => Math.round(v).toLocaleString("pt-BR");
 const dias = (a, b) => (new Date(b) - new Date(a)) / DAY;
 const entrada = (r) => r.pur || (r.ct ? r.ct.slice(0, 10) : null);
 const safraData = (r) => (/^\d{4}$/.test(r.s || "") ? `${r.s}-04-01` : null);
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };   // dia local, não UTC
 function dur(d) {
   if (d == null) return "—";
   if (d < 45) return `${int(d)} dias`;
@@ -116,7 +116,7 @@ function adega(H) {
       ${stat(int(garr), "garrafas", `${int(cel.length)} rótulos`)}
       ${stat(valor ? brl(valor) : "—", "valor guardado", `${int(priced.length)} de ${int(cel.length)} rótulos com preço`)}
       ${stat(priced.length ? brl(mean(priced.map((w) => w.v))) : "—", "preço médio", priced.length ? `mediana ${brl(median(priced.map((w) => w.v)))}` : "")}
-      ${stat(safras.length ? Math.min(...safras) : "—", "safra mais antiga", semPos ? `${int(semPos)} garrafas sem posição` : "todas com posição")}
+      ${stat(safras.length ? Math.min(...safras) : "—", "safra mais antiga", semPos ? `${int(semPos)} ${semPos === 1 ? "garrafa" : "garrafas"} sem posição` : "todas com posição")}
     </div>
     ${card("Por status da janela", "Toque para ver só esses.", bars(H.JAN_ORDER.map((s) => ({ l: H.JAN_LABEL[s], v: sum(cel.filter((w) => w.j?.status === s), qtd), color: `var(${H.ST_VAR[s]})`, act: `data-status="${s}"` })).filter((i) => i.v), { unit: "garr." }, esc))}
     ${card("Por país", "Toque num país para filtrar a adega.", bars(countBy(cel, (w) => w.c, qtd).map(([l, v]) => ({ l: pais(l), v, act: `data-q="${esc(H.PT[l] || l)}"` })), { color: "var(--s1)" }, esc))}
@@ -178,7 +178,7 @@ function preco(H) {
   return `
     <div class="stats">
       ${stat(priced.length ? brl(median(priced.map((w) => w.v))) : "—", "preço mediano", `${int(priced.length)} de ${int(F.length)} com preço`)}
-      ${stat(top ? brl(top.v) : "—", "a mais cara", top ? top.n : "", top ? `data-id="${top.id}"` : "")}
+      ${stat(top ? brl(top.v) : "—", "a mais cara", top ? esc(top.n) : "", top ? `data-id="${top.id}"` : "")}
       ${stat(viv.length ? one(mean(viv)) : "—", "nota Vivino média", viv.length ? `mediana ${one(median(viv))}` : "")}
       ${stat(viv.length ? int(viv.filter((v) => v >= 4.3).length) : "—", "nota 4,3 ou mais", viv.length ? `${Math.round((viv.filter((v) => v >= 4.3).length / viv.length) * 100)}% das avaliadas` : "")}
     </div>
@@ -265,7 +265,7 @@ export function renderNum(root, H) {
   root.querySelector("#numMore")?.addEventListener("click", () => { st.all = true; H.rerender(); });
   root.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { st.tab = b.dataset.tab; H.rerender(); window.scrollTo(0, 0); });
   root.querySelectorAll("[data-period]").forEach((b) => b.onclick = () => { st.period = b.dataset.period; H.rerender(); });
-  root.querySelectorAll("[data-id]").forEach((b) => { if (b.dataset.id) b.addEventListener("click", () => H.openWine(H.S.wines.find((w) => w.id === b.dataset.id))); });
+  root.querySelectorAll("[data-id]:not(.wine)").forEach((b) => { if (b.dataset.id) b.addEventListener("click", () => H.openWine(H.S.wines.find((w) => w.id === b.dataset.id))); });
   root.querySelectorAll("[data-q]").forEach((b) => b.onclick = () => H.toAdega({ q: b.dataset.q }));
   root.querySelectorAll("[data-kind]").forEach((b) => b.onclick = () => H.toAdega({ kind: b.dataset.kind }));
   root.querySelectorAll("[data-status]").forEach((b) => b.onclick = () => H.toAdega({ status: b.dataset.status }));

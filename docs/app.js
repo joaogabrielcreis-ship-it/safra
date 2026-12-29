@@ -80,6 +80,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const norm = (s) => String(s || "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const brl = (v) => v == null ? "—" : v.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
 const pais = (c) => c ? `${FLAG[c] || ""} ${PT[c] || c}`.trim() : "";
+const garrafasTxt = (n) => `${n} ${n === 1 ? "garrafa" : "garrafas"}`;
 const nBottles = (w) => Math.max(1, w.b || 1);
 const todayISO = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const fmtDate = (iso) => { if (!iso) return "—"; const [y, m, d] = iso.slice(0, 10).split("-"); return `${+d} ${MESES[+m - 1]} ${y}`; };
@@ -96,63 +97,169 @@ function toast(msg, err, action) {
 }
 // desfaz pelo servidor e relê o Notion
 async function undoOp(u, msg = "Desfeito") {
-  try { await api("undo", u); toast(msg); } catch (e) { toast(e.message, true); }
+  let ok = true;
+  try { await api("undo", u); toast(msg); } catch (e) { ok = false; toast(e.message, true); }
   refresh(true);
+  return ok;
 }
 
 /* ================= API ================= */
+// writing/writeSeq: gravações em andamento e já feitas; uma leitura que começou antes de uma gravação
+// traria a adega antiga de volta para a tela, então refresh() a descarta e lê de novo
+let writing = 0, writeSeq = 0;
 async function api(path, body) {
+  const isWrite = !!body && !path.startsWith("push/"), hold = isWrite && path !== "scan";
+  if (hold) writing++;
+  try { return await request(path, body); }
+  finally { if (hold) writing--; if (isWrite) writeSeq++; }
+}
+async function request(path, body) {
   const pin = store.get(PIN_KEY);
   let res;
+  // sem limite de tempo, um pedido que o iPhone congelou em segundo plano travaria o app em "atualizando…"
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), path === "scan" ? 240000 : 60000);
   try {
     res = await fetch(API + path, {
+      signal: ctl.signal,
       method: body ? "POST" : "GET",
       headers: { "x-cellar-pin": pin || "", ...(body ? { "Content-Type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
+    clearTimeout(timer);
     throw Object.assign(new Error(navigator.onLine ? "Não consegui falar com o servidor." : "Sem internet. Tente de novo quando conectar."), { net: true });
   }
-  const json = await res.json().catch(() => ({}));
-  if (res.status === 401) { logout(json.error); throw new Error(json.error || "Senha incorreta."); }
-  if (!res.ok) throw new Error(json.error || `Erro ${res.status}`);
+  const json = await res.json().catch(() => null);
+  clearTimeout(timer);
+  if (!json) throw Object.assign(new Error("A resposta do servidor veio incompleta."), res.ok ? { net: true } : { status: res.status });
+  if (res.status === 401) { logout(json.error); throw Object.assign(new Error(json.error || "Senha incorreta."), { status: 401 }); }
+  if (!res.ok) throw Object.assign(new Error(json.error || `Erro ${res.status}`), { status: res.status });
   return json;
 }
 
 /* ================= fila sem internet ================= */
-// "Bebi" feito sem conexão fica guardado no aparelho e é enviado quando a internet volta (como no Grifo)
+// Tudo que muda a adega (bebi, bebi fora, mover, editar) passa por send(). Sem conexão fica guardado no
+// aparelho e é enviado quando a internet volta. O que o servidor não conseguiu gravar também fica (op.err),
+// para tentar de novo ou descartar: nada some sem você mandar.
 const OUTBOX_KEY = "safra-outbox-v1";
 const outbox = { get: () => store.get(OUTBOX_KEY) || [], set: (v) => { store.set(OUTBOX_KEY, v); drawOutbox(); } };
+const waiting = () => outbox.get().filter((x) => !x.err);
+const isLocal = (w) => String(w.id).startsWith("local-");
 function drawOutbox() {
-  const n = outbox.get().length, el = $("#outbox");
+  const all = outbox.get(), bad = all.filter((x) => x.err).length, n = all.length, el = $("#outbox");
   el.hidden = !n;
-  el.innerHTML = `<svg class="i" viewBox="0 0 24 24"><path d="M3 3l18 18M8.5 8.5A5 5 0 0 0 6 18h11M17.5 12.5A4 4 0 0 1 20 16M12 6a6 6 0 0 1 5.6 4"/></svg>${n} ${n === 1 ? "registro esperando" : "registros esperando"} internet · tocar para enviar`;
+  el.classList.toggle("bad", bad > 0);
+  el.innerHTML = `<svg class="i" viewBox="0 0 24 24"><path d="M3 3l18 18M8.5 8.5A5 5 0 0 0 6 18h11M17.5 12.5A4 4 0 0 1 20 16M12 6a6 6 0 0 1 5.6 4"/></svg>${bad ? `${bad} ${bad === 1 ? "registro não gravou" : "registros não gravaram"} · ver` : `${n} ${n === 1 ? "registro esperando" : "registros esperando"} internet · ver`}`;
 }
-let flushing = false;
-async function flushOutbox() {
-  if (flushing || !outbox.get().length) return;
-  flushing = true;
-  let sent = 0;
+const outWines = (b) => S.wines.filter((w) => w.tag === "Had" && w.n === b.name && w.had === b.out?.date && !isLocal(w)).length;
+function newOp(path, body, label) {
+  const w = byId(body.id);
+  // n: como estava antes, para saber depois se um envio sem resposta chegou a gravar
+  return { opId: crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`, path, body, label, at: todayISO(),
+    n: path === "drink" ? (w ? nBottles(w) : undefined) : path === "wine" ? outWines(body) : undefined };
+}
+const enqueue = (op) => outbox.set([...outbox.get(), op]);
+// manda um op criado ANTES de mudar a tela; devolve a resposta, ou { queued } se ficou guardado
+async function send(op) {
+  writing++;
   try {
-    for (const op of outbox.get()) {
-      try { await api(op.path, op.body); sent++; }
-      catch (e) {
-        if (e.net) break;                                   // ainda sem rede: tenta depois
-        toast(`${op.label}: ${e.message}`, true);           // o servidor recusou: não adianta repetir
-      }
-      outbox.set(outbox.get().filter((x) => x.opId !== op.opId));
+    if (navigator.onLine && waiting().length) await flushOutbox();
+    if (!navigator.onLine || waiting().length) { enqueue(op); return { queued: true }; }
+    try { return await api(op.path, op.body); }
+    catch (e) {
+      if (e.net) { enqueue({ ...op, tried: true }); return { queued: true }; }
+      if (e.status >= 500 || e.status === 429) { enqueue({ ...op, tried: true, err: e.message }); e.kept = true; }
+      throw e;
     }
-  } finally { flushing = false; }
-  if (sent) { toast(sent === 1 ? "Registro enviado ao Notion" : `${sent} registros enviados ao Notion`); refresh(true); }
+  } finally { writing--; }
 }
-window.addEventListener("online", flushOutbox);
+const QUEUED_MSG = "Sem conexão: guardado no celular, envio quando a internet voltar.";
+function alreadyDone(op, wines) {
+  if (op.path === "drink") { const w = wines.find((x) => x.id === op.body.id); return !!w && (w.tag === "Had" || (op.n != null && nBottles(w) < op.n)); }
+  if (op.path === "wine") return wines.filter((w) => w.tag === "Had" && w.n === op.body.name && w.had === op.body.out?.date).length > (op.n || 0);
+  return false;                                             // mover e editar podem ser repetidos sem problema
+}
+let flushing = null;
+function flushOutbox(force = false) {
+  if (flushing) return flushing;
+  if (!(force === true ? outbox.get() : waiting()).length) return Promise.resolve();
+  flushing = (async () => {
+    let sent = 0;
+    try {
+      for (const op of outbox.get()) {
+        if (op.err && force !== true) continue;
+        try {
+          const done = op.tried && (op.path === "drink" || op.path === "wine") && alreadyDone(op, (await api("wines")).wines);
+          if (!done) await api(op.path, op.body);
+          sent++;
+        } catch (e) {
+          if (e.net || e.status === 401) {                  // ainda sem rede (ou sem senha): tenta depois
+            if (e.net && navigator.onLine) outbox.set(outbox.get().map((x) => (x.opId === op.opId ? { ...x, tried: true } : x)));
+            break;
+          }
+          outbox.set(outbox.get().map((x) => (x.opId === op.opId ? { ...x, tried: true, err: e.message } : x)));
+          toast(`${op.label}: ${e.message}`, true);
+          continue;
+        }
+        outbox.set(outbox.get().filter((x) => x.opId !== op.opId));
+      }
+    } finally { flushing = null; }
+    if (sent) { toast(sent === 1 ? "Registro enviado ao Notion" : `${sent} registros enviados ao Notion`); refresh(true); }
+  })();
+  return flushing;
+}
+const OP_LABEL = { drink: "Bebi", wine: "Bebi fora", position: "Posição", update: "Edição" };
+function openOutbox() {
+  const ops = outbox.get();
+  if (!ops.length) return closeSheet();
+  openSheet(`<p class="eyebrow">Guardado no celular</p><h2>Falta enviar ao Notion</h2>
+    <p class="sub">Os que esperam internet vão sozinhos quando a conexão voltar.</p>
+    <div class="stack">${ops.map((op) => `<div class="card" data-op="${esc(op.opId)}"><p class="eyebrow">${OP_LABEL[op.path] || ""} · ${fmtDate(op.at)}</p><h3>${esc(op.label)}</h3>
+      ${op.err ? `<p class="err" style="margin:4px 0 0">${esc(op.err)}</p>` : `<p class="cap">Esperando internet</p>`}
+      <div class="btnrow" style="margin-top:8px"><button class="btn quiet small" data-drop>Descartar</button></div></div>`).join("")}</div>
+    <div class="btnrow" style="margin-top:14px"><button class="btn" id="obx">Fechar</button><button class="btn primary" id="obs">Enviar agora</button></div>`, (root) => {
+    $("#obx", root).onclick = closeSheet;
+    $("#obs", root).onclick = async (e) => { e.currentTarget.disabled = true; await flushOutbox(true); if (outbox.get().length) { toast("Ainda não consegui enviar tudo.", true); openOutbox(); } else closeSheet(); };
+    $$("[data-drop]", root).forEach((b) => b.onclick = () => {
+      if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = "Toque de novo para descartar"; return; }
+      const id = b.closest("[data-op]").dataset.op;
+      outbox.set(outbox.get().filter((x) => x.opId !== id)); refresh(true); openOutbox();
+    });
+  });
+}
+window.addEventListener("online", () => flushOutbox());
 
 /* ================= dados ================= */
 function setData(d) {
-  S.wines = d.wines.map((w) => (isCellar(w) ? { ...w, j: janelaDe(w) } : w));
+  S.wines = d.wines.filter((w) => !isLocal(w)).map((w) => {
+    const x = { ...w, k: kindOf(w) };
+    return isCellar(x) ? { ...x, j: janelaDe(x) } : x;
+  });
   S.trips = d.trips || [];
   S.tripBy = new Map(S.trips.map((t) => [t.id, t]));
   S.readAt = d.readAt;
+  // o que ainda está na fila continua valendo na tela, mesmo relendo o Notion ou reabrindo o app
+  for (const op of waiting()) applyLocal(op.path, op.body);
+}
+// guarda no aparelho a adega como está na tela (depois de mover ou editar, sem esperar a próxima leitura)
+const saveCache = () => { if (!outbox.get().length) store.set(CACHE_KEY, { wines: S.wines.filter((w) => !isLocal(w)), trips: S.trips, readAt: S.readAt }); };
+// "Sparkling" + "White" é espumante, não branco: borbulha e fortificação valem mais que a cor
+const kindOf = (w) => { const k = w.kinds || []; return k.includes("Fortified") ? "Fortificado" : k.includes("Sparkling") || k.includes("Brut") ? "Espumante" : w.k; };
+function applyLocal(path, b) {
+  if (path === "position") {
+    for (const ch of b.changes) {
+      const w = byId(ch.id); if (!w) continue;
+      w.pos = w.pos.filter((c) => !(ch.remove || []).includes(c));
+      for (const c of ch.add || []) if (!w.pos.includes(c)) w.pos.push(c);
+      if (isCellar(w)) w.j = janelaDe(w);
+    }
+  } else if (path === "drink") { const w = byId(b.id); if (w && isCellar(w)) drankLocally(w, b.code, b); }
+  else if (path === "update") { const w = byId(b.id); if (w) editLocally(w, b.fields); }
+  else if (path === "wine" && b.out) {
+    S.wines.push({ id: "local-" + Math.random().toString(36).slice(2), url: "", n: b.name, w: b.winery || null, c: b.country || null, reg: b.region || [], kinds: b.kinds || [],
+      k: Object.keys(KIND_EN).find((k) => (b.kinds || []).includes(KIND_EN[k])) || null, g: b.grapes || [], s: b.safra || null, v: b.value === "" || b.value == null ? null : +b.value, viv: null, abv: null, b: 1,
+      tag: "Had", had: b.out.date, srv: b.out.serving, ven: b.out.where || null, ppl: b.out.people || [], nota: b.out.nota || null, com: b.comment || null, pos: [], ct: todayISO() });
+  }
 }
 const cellar = () => S.wines.filter(isCellar);
 const byId = (id) => S.wines.find((w) => w.id === id);
@@ -160,6 +267,21 @@ function occupancy() {
   const m = new Map();
   for (const w of cellar()) for (const c of w.pos) if (!m.has(c)) m.set(c, w);
   return m;
+}
+// dois vinhos no mesmo vão, código que não existe no desenho ou mais vãos que garrafas (edições feitas direto no Notion)
+function positionProblems() {
+  const all = new Set(["CLI", "AMB"].flatMap((z) => [...codesOf(z), ...topCodes(z)])), by = new Map(), out = [];
+  for (const w of cellar()) for (const c of w.pos) by.set(c, [...(by.get(c) || []), w]);
+  for (const w of cellar()) {
+    const why = [];
+    for (const c of w.pos) {
+      if (!all.has(c)) why.push(`${c} não existe no desenho`);
+      const other = by.get(c).find((x) => x !== w); if (other) why.push(`${c} também está com ${other.n}`);
+    }
+    if (w.pos.length > nBottles(w)) why.push(`${garrafasTxt(nBottles(w))}, mas ${w.pos.length} vãos marcados`);
+    if (why.length) out.push([w, why.join(" · ")]);
+  }
+  return out;
 }
 const unplaced = (w) => Math.max(0, nBottles(w) - w.pos.length);
 
@@ -169,12 +291,19 @@ async function refresh(quiet) {
   setSync("busy");
   refreshing = (async () => {
     try {
-      const d = await api("wines");
+      let d;
+      for (let i = 0; i < 4; i++) {
+        while (writing) await new Promise((ok) => setTimeout(ok, 120));
+        const seq = writeSeq;
+        d = await api("wines");
+        if (seq === writeSeq && !writing) break;
+      }
       setData(d); store.set(CACHE_KEY, d);
       setSync("ok"); render();
       if (!S.opts) loadOptions();
     } catch (e) {
       setSync("err");
+      if (!S.wines.length) render();
       if (!quiet) toast(e.message, true);
     } finally { refreshing = null; }
   })();
@@ -203,7 +332,7 @@ function syncText() {
 function syncLabel() {
   const garr = cellar().reduce((s, w) => s + nBottles(w), 0);
   const subs = {
-    adega: [garr ? `${garr} garrafas` : "", syncText()],
+    adega: [garr ? garrafasTxt(garr) : "", syncText()],
     abrir: ["pela janela estimada de cada vinho"],
     mapa: ["toque num vão para ver ou mover"],
     num: ["o que entra, sai e fica"],
@@ -286,7 +415,7 @@ glideAll();
 $("#syncBtn").addEventListener("click", () => refresh());
 $("#newBtn").addEventListener("click", () => { haptic(); openNovo(); });
 $("#bellBtn").addEventListener("click", openNotify);
-$("#outbox").addEventListener("click", flushOutbox);
+$("#outbox").addEventListener("click", openOutbox);
 window.addEventListener("scroll", () => $(".head").classList.toggle("scrolled", window.scrollY > 8), { passive: true });
 
 function render() {
@@ -362,7 +491,13 @@ function revealAfterSkeleton(root) {
 function renderAdega() {
   const root = $("#v-adega");
   const all = cellar();
-  if (!S.wines.length) { root.innerHTML = skeleton(); S.skel = true; return; }
+  if (!S.wines.length) {
+    if ($("#syncBtn").dataset.state === "err") {
+      root.innerHTML = `<div class="card" style="text-align:center"><h3>Não consegui carregar a adega</h3><p class="cap">Confira a internet e tente de novo.</p><button class="btn primary" id="retry">Tentar de novo</button></div>`;
+      $("#retry", root).onclick = () => { root.innerHTML = skeleton(); S.skel = true; refresh(); };
+    } else { root.innerHTML = skeleton(); S.skel = true; }
+    return;
+  }
   const f = S.f;
   let rows = all.filter((w) => matches(w, f.q)
     && (!f.kind || w.k === f.kind)
@@ -471,7 +606,7 @@ function renderAbrir() {
     guardar: "Ainda jovens para o estilo.",
   };
   root.innerHTML = tonightCard() + groups.map((g) => g.rows.length ? `
-    <div class="sect"><h2><span class="pill st-${g.st}"><i></i>${JAN_LABEL[g.st]}</span></h2><span>${g.rows.reduce((s, w) => s + nBottles(w), 0)} garrafas</span></div>
+    <div class="sect"><h2><span class="pill st-${g.st}"><i></i>${JAN_LABEL[g.st]}</span></h2><span>${garrafasTxt(g.rows.reduce((s, w) => s + nBottles(w), 0))}</span></div>
     <p class="note" style="margin-top:-4px">${HINT[g.st]}</p>
     <div class="list">${g.rows.map((w) => wineRow(w)).join("")}</div>` : "").join("")
     + (semSafra.length ? `<div class="sect"><h2>Sem safra</h2><span>${semSafra.length}</span></div><div class="list">${semSafra.map((w) => wineRow(w)).join("")}</div>` : "")
@@ -505,7 +640,9 @@ function openSheet(html, onMount) {
   const m = $("main"); m.style.transformOrigin = `50% ${window.scrollY + innerHeight / 2}px`;
   document.body.classList.add("sheeted");
   sh.hidden = false; bg.hidden = false; sh.scrollTop = 0;
-  requestAnimationFrame(() => { sh.classList.add("on"); bg.classList.add("on"); });
+  // força o layout e abre já: com requestAnimationFrame, fechar logo em seguida deixava a folha reabrir sozinha
+  void sh.offsetHeight; sh.classList.add("on"); bg.classList.add("on");
+  sh.setAttribute("aria-label", $("h2", sh)?.textContent || "Detalhes");
   document.body.style.overflow = "hidden";
   onMount && onMount($("#sheetBody"));
 }
@@ -565,14 +702,14 @@ function openWine(w, ctxCode) {
     <p class="eyebrow">${esc([w.k, pais(w.c)].filter(Boolean).join(" · ") || "Vinho")}</p>
     <h2>${esc(w.n)}</h2>
     <p class="sub">${esc([w.w, w.s].filter(Boolean).join(" · "))}</p>
-    ${isCellar(w) ? `<button class="btn primary big" id="drink">Bebi esta garrafa</button>` : !w.nota ? `<button class="btn primary big" id="rate">Dar nota</button>` : ""}
+    ${isCellar(w) ? `<button class="btn primary big" id="drink">Bebi esta garrafa</button>` : !w.nota && !isLocal(w) ? `<button class="btn primary big" id="rate">Dar nota</button>` : ""}
     ${posHtml}
     ${janelaBlock(w)}
     <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
     ${w.com ? `<div class="card"><p class="comment">${esc(w.com)}</p></div>` : ""}
     <div class="btnrow" style="margin-top:12px">
-      <button class="btn ghost small" id="edit" type="button">Editar</button>
-      <a class="btn ghost small" href="${esc(w.url)}" target="_blank" rel="noopener">Abrir no Notion</a>
+      ${isLocal(w) ? `<p class="note">Ainda sendo enviado ao Notion.</p>` : `<button class="btn ghost small" id="edit" type="button">Editar</button>
+      <a class="btn ghost small" href="${esc(w.url)}" target="_blank" rel="noopener">Abrir no Notion</a>`}
       ${w.link ? `<a class="btn ghost small" href="${esc(w.link)}" target="_blank" rel="noopener">Vivino</a>` : ""}
     </div>`, (root) => {
     $("#drink", root)?.addEventListener("click", () => openDrink(w, ctxCode));
@@ -615,7 +752,7 @@ function openDrink(w, ctxCode) {
     <form class="form" id="df">
       ${w.pos.length > 1 ? `<div class="field"><label>De qual vão saiu</label><div class="tagpick" id="dcode">${w.pos.map((c) => chip(c, c === code, `type="button" data-c="${c}"`)).join("")}</div></div>` : ""}
       <div class="two">
-        <div class="field"><label for="dd">Quando</label><input id="dd" type="date" value="${todayISO()}" required></div>
+        <div class="field"><label for="dd">Quando</label><input id="dd" type="date" value="${todayISO()}" max="${todayISO()}" required></div>
         <div class="field"><label for="dw">Onde</label><input id="dw" list="dvl" value="Casa" autocomplete="off"></div>
       </div>
       <datalist id="dvl">${venues.map((v) => `<option value="${esc(v)}">`).join("")}</datalist>
@@ -639,25 +776,20 @@ function openDrink(w, ctxCode) {
       const extra = $("#dpx", root).value.split(",").map((x) => x.trim()).filter(Boolean);
       const body = { id: w.id, code, date: $("#dd", root).value, where: $("#dw", root).value.trim(), people: [...sel, ...extra], nota, comment: $("#dc", root).value.trim() };
       // a tela muda na hora; o Notion é gravado por trás (responder em menos de 400 ms)
+      const op = newOp("drink", body, w.n);
       haptic();
       markPulse(w.id, true);
-      drankLocally(w, code, body);
+      drankLocally(w, code, body); render();
       closeSheet();
-      const queue = () => {
-        outbox.set([...outbox.get(), { opId: crypto.randomUUID?.() || String(Date.now()), path: "drink", body, label: w.n, at: new Date().toISOString() }]);
-        toast("Sem internet: guardado no celular, envio quando conectar.");
-      };
-      if (!navigator.onLine) return queue();
-      toast("Saúde! Gravando no Notion…");
+      if (navigator.onLine) toast("Saúde! Gravando no Notion…");
       try {
-        const r = await api("drink", body);
+        const r = await send(op);
+        if (r.queued) return toast(QUEUED_MSG);
         toast("Registrado no Notion. Saúde!", false, r.undo ? { label: "Desfazer", fn: () => undoOp(r.undo, "Bebida desfeita, garrafa de volta na adega") } : null);
-        refresh(true);
       } catch (err) {
-        if (err.net) return queue();
-        toast(`Não gravou: ${err.message}`, true);
-        refresh(true);                                    // volta a tela ao que está no Notion
+        toast(err.kept ? "O Notion não gravou agora. Guardei no celular para tentar de novo." : `Não gravou: ${err.message}`, true);
       }
+      refresh(true);                                      // confere com o Notion (e volta a tela, se não gravou)
     });
   });
 }
@@ -681,10 +813,9 @@ function progressBtn(btn) {
 // aplica na tela o "bebi" que ficou na fila, para a adega não mostrar a garrafa que já saiu
 function drankLocally(w, code, body) {
   const n = nBottles(w);
-  const had = { ...w, id: "local-" + Date.now(), tag: "Had", srv: "Garrafa", had: body.date, ven: body.where, ppl: body.people, nota: body.nota || null, pos: [], b: 1, j: undefined };
+  const had = { ...w, id: "local-" + Math.random().toString(36).slice(2), tag: "Had", srv: "Garrafa", had: body.date, ven: body.where, ppl: body.people, nota: body.nota || null, com: [w.com, body.comment].filter(Boolean).join(" · ") || null, pos: [], b: 1, j: undefined };
   if (n > 1) { w.b = n - 1; w.pos = w.pos.filter((c) => c !== (code || w.pos[w.pos.length - 1])); w.j = janelaDe(w); S.wines.push(had); }
-  else Object.assign(w, { tag: "Had", srv: "Garrafa", had: body.date, ven: body.where, ppl: body.people, nota: body.nota || null, pos: [], j: undefined });
-  render();
+  else Object.assign(w, { tag: "Had", srv: "Garrafa", had: body.date, ven: body.where, ppl: body.people, nota: body.nota || null, com: had.com, pos: [], j: undefined });
 }
 
 /* ================= POSIÇÕES ================= */
@@ -696,20 +827,24 @@ function startMove(w, from) {
 }
 async function savePositions(changes, okMsg) {
   haptic();
-  // aplica já na tela e grava no Notion; se falhar, relê do Notion
-  for (const ch of changes) {
-    const w = byId(ch.id); if (!w) continue;
-    w.pos = w.pos.filter((c) => !(ch.remove || []).includes(c));
-    for (const c of ch.add || []) if (!w.pos.includes(c)) w.pos.push(c);
-    if (w.j !== undefined) w.j = janelaDe(w);
+  // o vão pode ter sido ocupado desde que a sugestão (ou o "Desfazer") apareceu
+  const occ = occupancy(), ids = new Set(changes.map((c) => c.id));
+  for (const ch of changes) for (const c of ch.add || []) {
+    const there = occ.get(c), leaving = there && changes.some((x) => x.id === there.id && (x.remove || []).includes(c));
+    if (there && !leaving && !(ids.has(there.id) && there.id === ch.id)) { toast(`${c} já está com ${there.n}. Escolha outro vão.`, true); return false; }
   }
+  // aplica já na tela e grava no Notion; se falhar, relê do Notion
+  const body = { changes }, op = newOp("position", body, okMsg || byId(changes[0].id)?.n || "Posição");
+  applyLocal("position", body);
   render();
   try {
-    await api("position", { changes });
+    const r = await send(op);
+    if (r.queued) { toast(QUEUED_MSG); return true; }
+    saveCache();
     const inverse = changes.map((c) => ({ id: c.id, add: c.remove || [], remove: c.add || [] }));
     toast(okMsg || "Gravado no Notion", false, { label: "Desfazer", fn: () => savePositions(inverse, "Posição desfeita") });
-  }
-  catch (e) { toast(e.message, true); refresh(true); }
+    return true;
+  } catch (e) { toast(e.kept ? "O Notion não gravou agora. Guardei no celular para tentar de novo." : e.message, true); refresh(true); return false; }
 }
 function onSlot(code, occ) {
   const here = occ.get(code);
@@ -717,6 +852,7 @@ function onSlot(code, occ) {
     const w = byId(S.move.id), from = S.move.from;
     S.move = null;
     if (!w || code === from) { render(); return; }
+    if (here && here.id === w.id) { toast(`${code} já tem uma garrafa deste vinho — escolha outro vão`, true); S.move = { id: w.id, from }; return; }
     if (here && here.id !== w.id) {
       if (!from) { toast(`${code} está ocupado — escolha um vão livre`, true); S.move = { id: w.id, from }; return; }
       savePositions([{ id: w.id, remove: [from], add: [code] }, { id: here.id, remove: [code], add: [from] }], `Trocados: ${from} ⇄ ${code}`);
@@ -777,6 +913,7 @@ function renderMapa() {
   const used = codes.filter((c) => occ.has(c)).length;
   const semLugar = cellar().reduce((s, w) => s + unplaced(w), 0);
   const mvW = S.move && byId(S.move.id);
+  const bad = positionProblems();
   let rack = "";
   if (!Z.profile) {
     rack = `<div class="rack"><span></span>${[...Array(Z.cols)].map((_, c) => `<span class="lab">${LETTERS[c]}</span>`).join("")}`;
@@ -800,13 +937,16 @@ function renderMapa() {
     <div class="chips" style="margin-top:12px">${chip("Cor por tipo", S.color === "tipo", 'data-cm="tipo"')}${chip("Cor por quando abrir", S.color === "quando", 'data-cm="quando"')}</div>
     <div class="legend">${legend}</div>
     ${Z.profile ? `<p class="note">Embaixo da escada: a coluna A é a da parede; o número é a altura contando de baixo.</p>` : `<p class="note">A prateleira 1 é a de baixo, encostada no cesto.</p>`}
-    ${semLugar ? `<div class="sect"><h2 style="font-size:15px">Sem posição</h2><span>${semLugar} garrafas</span></div>
+    ${bad.length ? `<div class="sect"><h2 style="font-size:15px">Conferir posição</h2><span>${bad.length}</span></div>
+      <div class="list">${bad.map(([w, why]) => `<button class="wine" data-id="${w.id}">${bottleIcon(w)}<span><span class="nm">${esc(w.n)}</span><span class="meta" style="white-space:normal">${esc(why)}</span></span></button>`).join("")}</div>` : ""}
+    ${semLugar ? `<div class="sect"><h2 style="font-size:15px">Sem posição</h2><span>${garrafasTxt(semLugar)}</span></div>
       <div class="list">${cellar().filter(unplaced).map((w) => wineRow(w)).join("")}</div>
       <p class="note">Toque num vinho e em “Escolher posição”, ou toque num vão livre do desenho.</p>` : ""}`;
   const live = typing(root) && $("#mpBody", root);
+  const hexX = $("#hexscroll", root)?.scrollLeft || 0;      // redesenhar não pode voltar o desenho para o começo
   if (live) $("#mpBody", root).innerHTML = body; else root.innerHTML = head + body + "</div>";
 
-  if (Z.profile) drawHex(root, z, occ);
+  if (Z.profile) { drawHex(root, z, occ); $("#hexscroll", root).scrollLeft = hexX; }
   $("#mvx", root)?.addEventListener("click", () => { S.move = null; renderMapa(); });
   $$(".seg button", root).forEach((b) => b.onclick = () => { S.zone = b.dataset.z; renderMapa(); });
   $$("[data-cm]", root).forEach((b) => b.onclick = () => { S.color = b.dataset.cm; renderMapa(); });
@@ -815,7 +955,7 @@ function renderMapa() {
   bindRows(root);
   if (S.flash) {
     const el = $(`.slot[data-code="${S.flash}"]`, root);
-    el?.scrollIntoView({ block: "center", behavior: "smooth" });
+    el?.scrollIntoView({ block: "center", inline: "center", behavior: "smooth" });
     setTimeout(() => { S.flash = null; }, 2600);
   }
 }
@@ -864,6 +1004,7 @@ function bindTag(root, id) {
 }
 function openNovo(modo = novoModo) {
   novoModo = modo;
+  if (modo === "adega" && novoEl) novoEl._fresh();
   if (modo === "adega" && !novoEl) { novoEl = document.createElement("div"); renderNovo(novoEl); }   // mantém o que foi digitado
   if (modo === "fora" && !foraEl) { foraEl = document.createElement("div"); renderFora(foraEl); }
   const fora = modo === "fora";
@@ -930,13 +1071,17 @@ function renderFora(root) {
       out: { date: v("fd"), where: v("fw"), people: [...sel, ...extra], nota, serving },
     };
     try {
-      const r = await api("wine", body);
-      await pb.done("Registrado");
+      const r = await send(newOp("wine", body, body.name));
+      await pb.done(r.queued ? "Guardado" : "Registrado");
       foraEl = null; novoModo = "adega";
       closeSheet();
+      if (r.queued) { applyLocal("wine", body); render(); toast(QUEUED_MSG); return; }
       toast(serving === "Taça" ? "Taça registrada no Notion. Saúde!" : "Garrafa registrada no Notion. Saúde!", false, { label: "Desfazer", fn: () => undoOp(r.undo, "Registro desfeito") });
       refresh(true);
-    } catch (err) { $("#ferr", root).textContent = err.message; pb.fail(); }
+    } catch (err) {
+      if (err.kept) { foraEl = null; closeSheet(); toast("O Notion não gravou agora. Guardei no celular para tentar de novo.", true); return; }
+      $("#ferr", root).textContent = err.message; pb.fail();
+    }
   });
 }
 function renderNovo(root) {
@@ -946,8 +1091,6 @@ function renderNovo(root) {
   const regions = o.region?.length ? o.region : [...new Set(S.wines.flatMap((w) => w.reg))].sort();
   const wineries = [...new Set(S.wines.map((w) => w.w).filter(Boolean))].sort();
   const shops = [...new Set(S.wines.map((w) => w.bought).filter(Boolean))].sort();
-  const occ = occupancy();
-  const free = ["CLI", "AMB"].flatMap((z) => codesOf(z).filter((c) => !occ.has(c)));
   let kind = "Tinto", natural = false;
   root.innerHTML = `${scanCard()}
     <div class="section-title">Ou preencha à mão</div>
@@ -964,17 +1107,15 @@ function renderNovo(root) {
       <div class="three">
         <div class="field"><label for="nb">Garrafas</label><input id="nb" type="number" inputmode="numeric" min="1" value="1"></div>
         <div class="field"><label for="nv">Preço R$</label><input id="nv" type="number" inputmode="decimal" step="0.01" min="0"></div>
-        <div class="field"><label for="nvi">Vivino</label><input id="nvi" type="number" inputmode="decimal" step="0.1" min="0" max="5"></div>
+        <div class="field"><label for="nvi">Vivino</label><input id="nvi" type="number" inputmode="decimal" step="any" min="0" max="5"></div>
       </div>
       <div class="two">
-        <div class="field"><label for="na">Álcool %</label><input id="na" type="number" inputmode="decimal" step="0.1" min="0" max="25"></div>
+        <div class="field"><label for="na">Álcool %</label><input id="na" type="number" inputmode="decimal" step="any" min="0" max="25"></div>
         <div class="field"><label for="npd">Data da compra</label><input id="npd" type="date" value="${todayISO()}"></div>
       </div>
       <div class="field"><label for="nba">Comprado em</label><input id="nba" list="nbal" autocomplete="off"><datalist id="nbal">${shops.map((v) => `<option value="${esc(v)}">`).join("")}</datalist></div>
       ${S.trips.length ? `<div class="field"><label for="nt">Viagem</label><select id="nt"><option value="">—</option>${S.trips.slice().reverse().map((t) => `<option value="${t.id}">${esc(t.n)}${t.d0 ? ` · ${t.d0.slice(0, 4)}` : ""}</option>`).join("")}</select></div>` : ""}
-      <div class="field"><label for="np">Posição</label><select id="np"><option value="">Decidir depois</option>
-        <optgroup label="Climatizada">${free.filter((c) => c.startsWith("CLI")).map((c) => `<option>${c}</option>`).join("")}</optgroup>
-        <optgroup label="Ambiente">${free.filter((c) => c.startsWith("AMB")).map((c) => `<option>${c}</option>`).join("")}</optgroup></select><p class="note" id="nphint" style="margin:6px 4px 0"></p></div>
+      <div class="field"><label for="np">Posição</label><select id="np"></select><p class="note" id="nphint" style="margin:6px 4px 0"></p></div>
       <div class="field"><label for="ncm">Comentário</label><textarea id="ncm"></textarea></div>
       <p class="err" id="nerr"></p>
       <button class="btn primary" type="submit">Cadastrar no Notion</button>
@@ -983,15 +1124,21 @@ function renderNovo(root) {
   bindScan(root);
   // posição sugerida conforme o tipo, a safra e o preço (até você escolher outra)
   let posTouched = false;
+  const fillPos = () => {
+    const occ = occupancy(), sel = $("#np", root), was = sel.value, grp = (l, cs) => { const f = cs.filter((c) => !occ.has(c)); return f.length ? `<optgroup label="${l}">${f.map((c) => `<option>${c}</option>`).join("")}</optgroup>` : ""; };
+    sel.innerHTML = `<option value="">Decidir depois</option>${grp("Climatizada", codesOf("CLI"))}${grp("Ambiente", codesOf("AMB"))}${grp("Apoio (garrafa pequena)", ["CLI", "AMB"].flatMap(topCodes))}`;
+    sel.value = was; if (sel.selectedIndex < 0) { sel.value = ""; posTouched = false; }
+  };
   const updSug = () => {
     if (posTouched) return;
     const sg = suggestSlot({ n: $("#nn", root).value, k: kind, s: $("#ns", root).value || null, v: +$("#nv", root).value || null, g: [], reg: [], kinds: [], pos: [], nat: natural });
-    if (sg) { $("#np", root).value = sg.code; $("#nphint", root).textContent = `Sugerido: ${sg.why}.`; }
+    $("#np", root).value = sg ? sg.code : ""; $("#nphint", root).textContent = sg ? `Sugerido: ${sg.why}.` : "";
   };
+  root._fresh = () => { fillPos(); updSug(); root._redraw?.(); };   // ao reabrir a folha, os vãos podem ter mudado
   $("#np", root).addEventListener("change", () => { posTouched = true; $("#nphint", root).textContent = ""; });
   ["#ns", "#nv", "#nn"].forEach((sel) => $(sel, root).addEventListener("change", updSug));
   root.addEventListener("click", (e) => { if (e.target.closest("#nk")) setTimeout(updSug); });
-  updSug();
+  fillPos(); updSug();
   $$("#nk .chip[data-k]", root).forEach((b) => b.onclick = () => { kind = kind === b.dataset.k ? null : b.dataset.k; $$("#nk .chip[data-k]", root).forEach((x) => x.setAttribute("aria-pressed", x.dataset.k === kind)); });
   $("#nnat", root).onclick = (e) => { natural = !natural; e.currentTarget.setAttribute("aria-pressed", natural); };
   $("#nf", root).addEventListener("submit", async (e) => {
@@ -1082,7 +1229,7 @@ function tonightCard() {
   const picks = pickTonight(o);
   return `<div class="card tonight">
     <h3>O que abrir hoje</h3><p class="cap">Escolha o que quiser; o resto fica em aberto.</p>
-    <div class="chips wrapchips" id="tk">${chip("Qualquer", !o.kind, 'data-tk=""')}${["Tinto", "Branco", "Laranja", "Espumante"].map((k) => chip(k, o.kind === k, `data-tk="${k}"`, kindColor(k))).join("")}</div>
+    <div class="chips wrapchips" id="tk">${chip("Qualquer", !o.kind, 'data-tk=""')}${KIND_LIST.filter((k) => k === o.kind || cellar().some((w) => w.k === k)).map((k) => chip(k, o.kind === k, `data-tk="${k}"`, kindColor(k))).join("")}</div>
     <div class="chips wrapchips" id="tf" style="margin-top:8px">${Object.entries(FOOD).map(([k, f]) => chip(f.l, o.food === k, `data-tf="${k}"`)).join("")}</div>
     <div class="chips wrapchips" id="tb" style="margin-top:8px">${Object.entries(BUDGET).map(([k, b]) => chip(b.l, o.budget === k, `data-tb="${k}"`)).join("")}</div>
     <div class="ranks" style="margin-top:10px">${picks.map((p, i) => `<button class="rank" data-id="${p.w.id}"><span class="n">${i + 1}</span><span style="min-width:0"><span class="t" style="display:block">${esc(p.w.n)}</span><span class="m" style="display:block;white-space:normal">${esc(p.why.slice(0, 2).join(" · ") || [p.w.k, pais(p.w.c)].filter(Boolean).join(" · "))}</span></span><span class="v">${p.w.pos[0] ? `<span class="code">${p.w.pos[0]}</span>` : "sem lugar"}${p.w.v ? `<small>${brl(p.w.v)}</small>` : ""}</span></button>`).join("") || `<p class="note">Nada com esses filtros.</p>`}</div>
@@ -1137,21 +1284,36 @@ function openComplete(tab = "adega") {
     $$(".wine", root).forEach((b) => b.onclick = () => openEdit(byId(b.dataset.id), { back: () => openComplete(tab), focus: tab === "nota" ? "nota" : null }));
   });
 }
+function editLocally(w, f) {
+  const num = (v) => (v === "" || v == null ? null : +v);
+  Object.assign(w, {
+    ...(f.name != null && { n: f.name }), ...(f.winery != null && { w: f.winery }), ...(f.country != null && { c: f.country || null }),
+    ...(f.safra != null && { s: f.safra || null }), ...(f.value != null && { v: num(f.value) }), ...(f.vivino != null && { viv: num(f.vivino) }),
+    ...(f.abv != null && { abv: num(f.abv) }), ...(f.grapes && { g: f.grapes }), ...(f.region && { reg: f.region }), ...(f.bottles != null && { b: num(f.bottles) }),
+    ...(f.boughtAt != null && { bought: f.boughtAt }), ...(f.link != null && { link: f.link }), ...(f.comment != null && { com: f.comment }), ...(f.nota != null && { nota: f.nota || null }),
+    ...(f.kinds && { kinds: f.kinds, k: Object.keys(KIND_EN).find((k) => f.kinds.includes(KIND_EN[k])) || null }),
+  });
+  if (isCellar(w)) w.j = janelaDe(w);
+}
 function openEdit(w, { back, focus } = {}) {
   if (!w) return;
   const o = S.opts || {};
   const countries = (o.country?.length ? o.country : [...new Set(S.wines.map((x) => x.c).filter(Boolean))]).slice().sort((a, b) => (PT[a] || a).localeCompare(PT[b] || b));
   const isHad = !isCellar(w);
   let nota = w.nota || "";
-  const orig = { name: w.n, winery: w.w || "", country: w.c || "", safra: w.s || "", value: w.v ?? "", vivino: w.viv ?? "", abv: w.abv ?? "", grapes: (w.g || []).join(", "), region: (w.reg || []).join(", "), link: w.link || "", comment: w.com || "" };
+  const orig = { name: w.n, winery: w.w || "", country: w.c || "", safra: w.s || "", value: w.v ?? "", vivino: w.viv ?? "", abv: w.abv ?? "", grapes: (w.g || []).join(", "), region: (w.reg || []).join(", "), link: w.link || "", comment: w.com || "", ...(isHad ? {} : { bottles: nBottles(w), boughtAt: w.bought || "" }) };
+  let kind = w.k;
   openSheet(`<p class="eyebrow">${isHad ? "Bebido" : "Na adega"}</p><h2>${esc(w.n)}</h2><p class="sub">Só o que você mudar vai para o Notion.</p>
     <form class="form" id="ef">
       ${isHad ? starsField("en", nota) : ""}
-      <div class="field"><label for="e-name">Nome</label><input id="e-name" value="${esc(orig.name)}"></div>
-      <div class="two"><div class="field"><label for="e-value">Preço R$</label><input id="e-value" type="number" inputmode="decimal" step="0.01" value="${esc(orig.value)}"></div>
+      <div class="field"><label for="e-name">Nome</label><input id="e-name" value="${esc(orig.name)}" required></div>
+      ${isHad ? "" : `<div class="two"><div class="field"><label for="e-bottles">Garrafas</label><input id="e-bottles" type="number" inputmode="numeric" min="1" step="1" required value="${orig.bottles}"></div>
+        <div class="field"><label for="e-boughtAt">Comprado em</label><input id="e-boughtAt" value="${esc(orig.boughtAt)}"></div></div>`}
+      <div class="field"><label>Tipo</label><div class="tagpick" id="ek">${KIND_LIST.map((k) => chip(k, k === kind, `type="button" data-k="${k}"`, kindColor(k))).join("")}</div></div>
+      <div class="two"><div class="field"><label for="e-value">Preço R$</label><input id="e-value" type="number" inputmode="decimal" step="any" min="0" value="${esc(orig.value)}"></div>
         <div class="field"><label for="e-safra">Safra</label><input id="e-safra" inputmode="numeric" value="${esc(orig.safra)}"></div></div>
-      <div class="two"><div class="field"><label for="e-vivino">Vivino</label><input id="e-vivino" type="number" inputmode="decimal" step="0.1" min="0" max="5" value="${esc(orig.vivino)}"></div>
-        <div class="field"><label for="e-abv">Álcool %</label><input id="e-abv" type="number" inputmode="decimal" step="0.1" value="${esc(orig.abv)}"></div></div>
+      <div class="two"><div class="field"><label for="e-vivino">Vivino</label><input id="e-vivino" type="number" inputmode="decimal" step="any" min="0" max="5" value="${esc(orig.vivino)}"></div>
+        <div class="field"><label for="e-abv">Álcool %</label><input id="e-abv" type="number" inputmode="decimal" step="any" min="0" max="25" value="${esc(orig.abv)}"></div></div>
       <div class="field"><label for="e-country">País</label><select id="e-country"><option value="">—</option>${countries.map((c) => `<option value="${esc(c)}" ${c === orig.country ? "selected" : ""}>${esc(pais(c))}</option>`).join("")}</select></div>
       <div class="field"><label for="e-winery">Produtor</label><input id="e-winery" value="${esc(orig.winery)}"></div>
       <div class="field"><label for="e-grapes">Uvas (separadas por vírgula)</label><input id="e-grapes" value="${esc(orig.grapes)}"></div>
@@ -1162,6 +1324,7 @@ function openEdit(w, { back, focus } = {}) {
       <div class="btnrow"><button class="btn" type="button" id="ex">Voltar</button><button class="btn primary" type="submit">Salvar</button></div>
     </form>`, (root) => {
     if ($("#en", root)) bindStars(root, "en", nota, (n) => (nota = n));
+    $$("#ek .chip", root).forEach((b) => b.onclick = () => { kind = b.dataset.k; $$("#ek .chip", root).forEach((x) => x.setAttribute("aria-pressed", x === b)); });
     $("#ex", root).onclick = () => (back ? back() : openWine(w));
     if (focus && focus !== "nota") $(`#e-${focus}`, root)?.focus();
     $("#ef", root).addEventListener("submit", async (e) => {
@@ -1169,21 +1332,17 @@ function openEdit(w, { back, focus } = {}) {
       const fields = {};
       for (const k of Object.keys(orig)) { const v = $(`#e-${k}`, root).value.trim(); if (v !== String(orig[k])) fields[k] = ["grapes", "region"].includes(k) ? v.split(",").map((x) => x.trim()).filter(Boolean) : v; }
       if (isHad && nota !== (w.nota || "")) fields.nota = nota;
+      // troca só o tipo e mantém marcações como "Natural"
+      if (kind && kind !== w.k) fields.kinds = [KIND_EN[kind], ...(w.kinds || []).filter((k) => ![...Object.values(KIND_EN), "Brut"].includes(k))];
       if (!Object.keys(fields).length) return back ? back() : openWine(w);
       // aplica na tela já e grava por trás; se o Notion recusar, relê e avisa
-      const num = (v) => (v === "" ? null : +v);
-      Object.assign(w, {
-        ...(fields.name != null && { n: fields.name }), ...(fields.winery != null && { w: fields.winery }), ...(fields.country != null && { c: fields.country || null }),
-        ...(fields.safra != null && { s: fields.safra || null }), ...(fields.value != null && { v: num(fields.value) }), ...(fields.vivino != null && { viv: num(fields.vivino) }),
-        ...(fields.abv != null && { abv: num(fields.abv) }), ...(fields.grapes && { g: fields.grapes }), ...(fields.region && { reg: fields.region }),
-        ...(fields.link != null && { link: fields.link }), ...(fields.comment != null && { com: fields.comment }), ...(fields.nota != null && { nota: fields.nota || null }),
-      });
-      if (isCellar(w)) w.j = janelaDe(w);
+      const op = newOp("update", { id: w.id, fields }, w.n);
+      editLocally(w, fields);
       markPulse(w.id);
       render();
       back ? back() : openWine(w);
-      try { await api("update", { id: w.id, fields }); toast("Gravado no Notion"); }
-      catch (err) { toast(`Não gravou: ${err.message}`, true); refresh(true); }
+      try { const r = await send(op); if (r.queued) toast(QUEUED_MSG); else { saveCache(); toast("Gravado no Notion"); } }
+      catch (err) { toast(err.kept ? "O Notion não gravou agora. Guardei no celular para tentar de novo." : `Não gravou: ${err.message}`, true); refresh(true); }
     });
   });
 }
@@ -1222,7 +1381,8 @@ function bindScan(root) {
       const r = await api("scan", { images });
       clearInterval(tick); bar.style.width = "100%";
       await refresh(true);
-      drawScanResult(out, r);
+      root._redraw = () => drawScanResult(out, r);
+      root._redraw();
     } catch (e) {
       clearInterval(tick);
       out.innerHTML = `<div class="card"><p class="err" style="margin:0">${esc(e.message)}</p></div>`;
@@ -1230,6 +1390,7 @@ function bindScan(root) {
   });
 }
 function drawScanResult(out, r) {
+  if (!r.items.length) { out.innerHTML = ""; return; }
   const taken = [];
   out.innerHTML = `<div class="section-title">Cadastrados<span class="count">${r.items.length}</span></div>
     ${r.demo ? `<p class="note">Modo demonstração: sem chave da IA no servidor local, entrou um vinho de exemplo.</p>` : ""}
@@ -1253,10 +1414,10 @@ function drawScanResult(out, r) {
   $$(".result", out).forEach((card) => {
     const it = r.items[+card.dataset.i];
     $("[data-see]", card).onclick = () => openWine(byId(it.id));
-    $("[data-undo]", card).onclick = async () => { card.style.opacity = .4; await undoOp(it.undo, it.action === "added" ? "Garrafas removidas" : "Cadastro desfeito"); card.remove(); };
+    $("[data-undo]", card).onclick = async () => { card.style.opacity = .4; if (await undoOp(it.undo, it.action === "added" ? "Garrafas removidas" : "Cadastro desfeito")) { r.items = r.items.filter((x) => x !== it); drawScanResult(out, r); } else card.style.opacity = 1; };
     $("[data-pick]", card)?.addEventListener("click", () => { const w = byId(it.id); if (w) { closeSheet(); startMove(w, null); } });
     const pl = $("[data-place]", card);
-    if (pl) pl.onclick = async () => { pl.disabled = true; await savePositions([{ id: it.id, add: [pl.dataset.place] }], `${it.name.slice(0, 28)} em ${pl.dataset.place}`); pl.textContent = `Em ${pl.dataset.place}`; };
+    if (pl) pl.onclick = async () => { pl.disabled = true; await savePositions([{ id: it.id, add: [pl.dataset.place] }], `${it.name.slice(0, 28)} em ${pl.dataset.place}`); drawScanResult(out, r); };
   });
 }
 
@@ -1275,7 +1436,7 @@ async function openNotify() {
     <div class="btnrow">${on ? `<button class="btn" id="nt">Mandar um teste</button><button class="btn danger" id="noff">Desligar</button>` : `<button class="btn primary big" id="non">Ligar avisos</button>`}</div>`}
     <p class="err" id="nerr"></p>`, (root) => {
     $("#non", root)?.addEventListener("click", async (e) => {
-      e.currentTarget.disabled = true;
+      const btn = e.currentTarget; btn.disabled = true;     // depois de um await, e.currentTarget é null
       try {
         if ((await Notification.requestPermission()) !== "granted") throw new Error("Permissão negada. Libere nos ajustes do celular.");
         const { key } = await api("push/key");
@@ -1283,7 +1444,7 @@ async function openNotify() {
         const s = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
         await api("push/subscribe", { subscription: s.toJSON() });
         toast("Avisos ligados"); openNotify();
-      } catch (err) { $("#nerr", root).textContent = err.message; e.currentTarget.disabled = false; }
+      } catch (err) { $("#nerr", root).textContent = err.message; btn.disabled = false; }
     });
     $("#nt", root)?.addEventListener("click", async () => { try { const r = await api("push/test", {}); toast(r.sent ? "Teste enviado" : "Nenhum aparelho inscrito", !r.sent); } catch (err) { toast(err.message, true); } });
     $("#noff", root)?.addEventListener("click", async () => {
@@ -1298,7 +1459,7 @@ function routeOpen(href) {
   let t = null; try { t = new URL(href).searchParams.get("open"); } catch {}
   if (!t) return false;
   if (t === "abrir") go("abrir");
-  else if (t.startsWith("nota:")) { const w = byId(t.slice(5)); if (w) openEdit(w, { focus: "nota" }); }
+  else if (t.startsWith("nota:")) { const show = () => { const w = byId(t.slice(5)); if (w) openEdit(w, { focus: "nota" }); return !!w; }; if (!show()) refresh(true).then(show); }
   return true;
 }
 
