@@ -25,7 +25,7 @@ const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const ZONES = {
   CLI: { label: "Climatizada", cols: 5, rows: 5, basket: 7 },
   // top: colunas que têm um vão de apoio em cima do último tijolo (garrafa deitada entre os vizinhos, embaixo da tábua)
-  AMB: { label: "Ambiente", profile: [6, 6, 6, 6, 6, 5, 4, 3, 3, 2, 2, 1, 1], top: [0, 2] },
+  AMB: { label: "Ambiente", profile: [6, 6, 6, 6, 6, 5, 4, 3, 3, 2, 2, 1, 1], top: [0, 2, 8] },
 };
 // vãos de apoio: aceitam garrafa, mas não entram na contagem nem nas sugestões (só cabem garrafas pequenas)
 const topCodes = (z) => (ZONES[z].top || []).map((c) => codeOf(z, c, ZONES[z].profile[c]));
