@@ -195,6 +195,8 @@ const EDITABLE = {
   grapes: (v) => ["Grapes", P.multi(v)], region: (v) => ["Region", P.multi(v)], kinds: (v) => ["Kind", P.multi(v)],
   nota: (v) => ["nota", P.select(v || null)], comment: (v) => ["Comment", P.text(v)], link: (v) => ["URL", P.url(v)],
   boughtAt: (v) => ["Bought at", P.text(v)], serving: (v) => ["Serving", P.select(v === "Taça" ? "Taça" : "Garrafa")], purchase: (v) => ["Purchase", P.date(v || null)],
+  // só de garrafa já bebida
+  date: (v) => ["Had on", P.date(v || null)], where: (v) => ["Where", P.text(v)], people: (v) => ["With", P.multi(v)],
 };
 export async function update({ id, fields }) {
   if (!id || !fields) throw Object.assign(new Error("Faltou o vinho ou os campos."), { status: 400 });

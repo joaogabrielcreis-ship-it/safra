@@ -906,14 +906,49 @@ function openSlotActions(w, code) {
   });
 }
 
+/* ================= COM QUEM (igual em "Bebi", "Bebi fora" e "Editar") ================= */
+function allPeople() { return [...new Set([...(S.opts?.people || []), ...S.wines.flatMap((x) => x.ppl || [])])].sort((a, b) => a.localeCompare(b)); }
+// as 10 companhias mais frequentes, mais quem esteve nas últimas garrafas e quem já está no registro
+function shownPeople(sel = []) {
+  const freq = new Map(); S.wines.forEach((x) => (x.ppl || []).forEach((p) => freq.set(p, (freq.get(p) || 0) + 1)));
+  const top = allPeople().sort((a, b) => (freq.get(b) || 0) - (freq.get(a) || 0)).slice(0, 10);
+  const last = S.wines.filter((x) => x.had && x.ppl?.length).sort((a, b) => b.had.localeCompare(a.had)).slice(0, 5).flatMap((x) => x.ppl);
+  return [...new Set([...top, ...last, ...sel])];
+}
+const personChip = (p, on) => chip(p, on, `type="button" data-p="${esc(p)}"`);
+function peopleField(id, sel = []) {
+  return `<div class="field"><label for="${id}x">Com quem</label>
+    <div class="tagpick" id="${id}">${shownPeople(sel).map((p) => personChip(p, sel.includes(p))).join("")}</div>
+    <div class="addrow"><input id="${id}x" list="${id}l" placeholder="Nova pessoa…" autocomplete="off" autocapitalize="words" enterkeyhint="done"><button class="btn" type="button" id="${id}b" disabled>Adicionar</button></div>
+    <datalist id="${id}l">${allPeople().map((v) => `<option value="${esc(v)}">`).join("")}</datalist></div>`;
+}
+function bindPeople(root, id, start = []) {
+  const sel = new Set(start), box = $("#" + id, root), inp = $(`#${id}x`, root), btn = $(`#${id}b`, root);
+  box.addEventListener("click", (e) => {
+    const b = e.target.closest(".chip"); if (!b) return;
+    const p = b.dataset.p; sel.has(p) ? sel.delete(p) : sel.add(p); b.setAttribute("aria-pressed", sel.has(p));
+  });
+  const add = () => {
+    for (const typed of inp.value.split(",").map((x) => x.trim()).filter(Boolean)) {
+      // "luana" ou "Octavio" marca quem já existe, em vez de criar outra tag no Notion
+      const p = [...allPeople(), ...sel].find((x) => norm(x) === norm(typed)) || typed;
+      sel.add(p);
+      const old = $$(".chip", box).find((c) => c.dataset.p === p);
+      if (old) old.setAttribute("aria-pressed", "true"); else box.insertAdjacentHTML("beforeend", personChip(p, true));
+    }
+    inp.value = ""; btn.disabled = true;
+  };
+  inp.addEventListener("input", () => { btn.disabled = !inp.value.trim(); });
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
+  btn.onclick = () => { haptic(); add(); inp.focus(); };
+  return () => { add(); return [...sel]; };      // o que ficou digitado sem tocar em "Adicionar" também vale
+}
+
 /* ================= BEBI ================= */
 function openDrink(w, ctxCode) {
-  const people = S.opts?.people?.length ? S.opts.people : [...new Set(S.wines.flatMap((x) => x.ppl || []))].sort();
   const venues = [...new Set(S.wines.map((x) => x.ven).filter(Boolean))];
-  const freq = new Map(); S.wines.forEach((x) => (x.ppl || []).forEach((p) => freq.set(p, (freq.get(p) || 0) + 1)));
-  const topPeople = [...people].sort((a, b) => (freq.get(b) || 0) - (freq.get(a) || 0)).slice(0, 10);
   let code = ctxCode && w.pos.includes(ctxCode) ? ctxCode : w.pos[w.pos.length - 1] || null;
-  const sel = new Set(); let nota = "";
+  let nota = "";
   openSheet(`
     <h2>Bebi esta garrafa</h2>
     <p class="sub">${esc(w.n)}${nBottles(w) > 1 ? ` · ficam ${nBottles(w) - 1} na adega` : " · última garrafa"}</p>
@@ -924,25 +959,20 @@ function openDrink(w, ctxCode) {
         <div class="field"><label for="dw">Onde</label><input id="dw" list="dvl" value="Casa" autocomplete="off"></div>
       </div>
       <datalist id="dvl">${venues.map((v) => `<option value="${esc(v)}">`).join("")}</datalist>
-      <div class="field"><label>Com quem</label>
-        <div class="tagpick" id="dp">${topPeople.map((p) => chip(p, false, `type="button" data-p="${esc(p)}"`)).join("")}</div>
-        <input id="dpx" list="dpl" placeholder="Outra pessoa…" style="margin-top:8px" autocomplete="off">
-        <datalist id="dpl">${people.map((v) => `<option value="${esc(v)}">`).join("")}</datalist>
-      </div>
+      ${peopleField("dp")}
       ${starsField("dn", "")}
       <div class="field"><label for="dc">Comentário</label><textarea id="dc" placeholder="Como estava, com o que comeu…"></textarea></div>
       <p class="err" id="derr"></p>
       <div class="btnrow"><button class="btn" type="button" id="dx">Cancelar</button><button class="btn primary" type="submit">Registrar</button></div>
     </form>`, (root) => {
     $$("#dcode .chip", root).forEach((b) => b.onclick = () => { code = b.dataset.c; $$("#dcode .chip", root).forEach((x) => x.setAttribute("aria-pressed", x === b)); });
-    $$("#dp .chip", root).forEach((b) => b.onclick = () => { const p = b.dataset.p; sel.has(p) ? sel.delete(p) : sel.add(p); b.setAttribute("aria-pressed", sel.has(p)); });
+    const getPeople = bindPeople(root, "dp");
     bindStars(root, "dn", nota, (n) => (nota = n));
     $("#dx", root).onclick = () => openWine(w, ctxCode);
     $("#df", root).addEventListener("submit", async (e) => {
       e.preventDefault();
       const btn = e.submitter; btn.disabled = true; btn.textContent = "Gravando…"; $("#derr", root).textContent = "";
-      const extra = $("#dpx", root).value.split(",").map((x) => x.trim()).filter(Boolean);
-      const body = { id: w.id, code, date: $("#dd", root).value, where: $("#dw", root).value.trim(), people: [...sel, ...extra], nota, comment: $("#dc", root).value.trim() };
+      const body = { id: w.id, code, date: $("#dd", root).value, where: $("#dw", root).value.trim(), people: getPeople(), nota, comment: $("#dc", root).value.trim() };
       // a tela muda na hora; o Notion é gravado por trás (responder em menos de 400 ms)
       const op = newOp("drink", body, w.n);
       haptic();
@@ -1193,16 +1223,12 @@ function openNovo(modo = novoModo) {
 
 /* ================= BEBI FORA (taça ou garrafa fora de casa) ================= */
 function renderFora(root) {
-  const people = S.opts?.people?.length ? S.opts.people : [...new Set(S.wines.flatMap((x) => x.ppl || []))].sort();
-  const freq = new Map(); S.wines.forEach((x) => (x.ppl || []).forEach((p) => freq.set(p, (freq.get(p) || 0) + 1)));
-  const topPeople = [...people].sort((a, b) => (freq.get(b) || 0) - (freq.get(a) || 0)).slice(0, 10);
   const venues = [...new Set(S.wines.map((x) => x.ven).filter((v) => v && v !== "Casa"))].sort();
   const o = S.opts || store.get(OPTS_KEY) || {};
   const countries = (o.country?.length ? o.country : [...new Set(S.wines.map((w) => w.c).filter(Boolean))]).slice().sort((a, b) => (PT[a] || a).localeCompare(PT[b] || b));
   const grapes = o.grapes?.length ? o.grapes : [...new Set(S.wines.flatMap((w) => w.g))].sort();
   const wineries = [...new Set(S.wines.map((w) => w.w).filter(Boolean))].sort();
   let serving = "Taça", kind = "Tinto", nota = "";
-  const sel = new Set();
   root.innerHTML = `<form class="form" id="ff">
     <div class="field"><label>Como</label><div class="tagpick" id="fsv">${chip("Taça", true, 'type="button" data-s="Taça"')}${chip("Garrafa", false, 'type="button" data-s="Garrafa"')}</div></div>
     <div class="field"><label for="fn">Vinho *</label><input id="fn" required placeholder="Ex.: Catena Malbec 2022" autocomplete="off"></div>
@@ -1211,10 +1237,7 @@ function renderFora(root) {
       <div class="field"><label for="fw">Onde</label><input id="fw" list="fwl" placeholder="Restaurante, bar…" autocomplete="off"><datalist id="fwl">${venues.map((v) => `<option value="${esc(v)}">`).join("")}</datalist></div>
     </div>
     <div class="field"><label>Tipo</label><div class="tagpick" id="fk">${KIND_LIST.map((k) => chip(k, k === kind, `type="button" data-k="${k}"`, kindColor(k))).join("")}</div></div>
-    <div class="field"><label>Com quem</label>
-      <div class="tagpick" id="fp">${topPeople.map((p) => chip(p, false, `type="button" data-p="${esc(p)}"`)).join("")}</div>
-      <input id="fpx" list="fpl" placeholder="Outra pessoa…" style="margin-top:8px" autocomplete="off">
-      <datalist id="fpl">${people.map((v) => `<option value="${esc(v)}">`).join("")}</datalist></div>
+    ${peopleField("fp")}
     ${starsField("fnt", "")}
     <details class="more"><summary>Mais detalhes <span>produtor, safra, país, preço, uvas, comentário</span></summary>
     <div class="two">
@@ -1234,16 +1257,15 @@ function renderFora(root) {
   const getG = bindTag(root, "fg");
   $$("#fsv .chip", root).forEach((b) => b.onclick = () => { serving = b.dataset.s; $$("#fsv .chip", root).forEach((x) => x.setAttribute("aria-pressed", x === b)); $("#fvl", root).textContent = serving === "Taça" ? "Preço da taça R$" : "Preço da garrafa R$"; });
   $$("#fk .chip", root).forEach((b) => b.onclick = () => { kind = kind === b.dataset.k ? null : b.dataset.k; $$("#fk .chip", root).forEach((x) => x.setAttribute("aria-pressed", x.dataset.k === kind)); });
-  $$("#fp .chip", root).forEach((b) => b.onclick = () => { const p = b.dataset.p; sel.has(p) ? sel.delete(p) : sel.add(p); b.setAttribute("aria-pressed", sel.has(p)); });
+  const getPeople = bindPeople(root, "fp");
   bindStars(root, "fnt", nota, (n) => (nota = n));
   $("#ff", root).addEventListener("submit", async (e) => {
     e.preventDefault(); haptic();
     const pb = progressBtn(e.submitter); $("#ferr", root).textContent = "";
     const v = (id) => $("#" + id, root)?.value.trim() || "";
-    const extra = v("fpx").split(",").map((x) => x.trim()).filter(Boolean);
     const body = {
       name: v("fn"), winery: v("fwi"), country: v("fc"), safra: v("fs"), kinds: kind ? [KIND_EN[kind]] : [], grapes: getG(), value: v("fv"), comment: v("fcm"),
-      out: { date: v("fd"), where: v("fw"), people: [...sel, ...extra], nota, serving },
+      out: { date: v("fd"), where: v("fw"), people: getPeople(), nota, serving },
     };
     try {
       const r = await send(newOp("wine", body, body.name));
@@ -1471,6 +1493,7 @@ function editLocally(w, f) {
     ...(f.safra != null && { s: f.safra || null }), ...(f.value != null && { v: num(f.value) }), ...(f.vivino != null && { viv: num(f.vivino) }),
     ...(f.abv != null && { abv: num(f.abv) }), ...(f.grapes && { g: f.grapes }), ...(f.region && { reg: f.region }), ...(f.bottles != null && { b: num(f.bottles) }),
     ...(f.boughtAt != null && { bought: f.boughtAt }), ...(f.link != null && { link: f.link }), ...(f.comment != null && { com: f.comment }), ...(f.nota != null && { nota: f.nota || null }),
+    ...(f.date != null && { had: f.date || null }), ...(f.where != null && { ven: f.where || null }), ...(f.people && { ppl: f.people }), ...(f.serving && { srv: f.serving }),
     ...(f.kinds && { kinds: f.kinds, k: Object.keys(KIND_EN).find((k) => f.kinds.includes(KIND_EN[k])) || null }),
   });
   if (isCellar(w)) w.j = janelaDe(w);
@@ -1481,11 +1504,17 @@ function openEdit(w, { back, focus } = {}) {
   const countries = (o.country?.length ? o.country : [...new Set(S.wines.map((x) => x.c).filter(Boolean))]).slice().sort((a, b) => (PT[a] || a).localeCompare(PT[b] || b));
   const isHad = !isCellar(w);
   let nota = w.nota || "";
-  const orig = { name: w.n, winery: w.w || "", country: w.c || "", safra: w.s || "", value: w.v ?? "", vivino: w.viv ?? "", abv: w.abv ?? "", grapes: (w.g || []).join(", "), region: (w.reg || []).join(", "), link: w.link || "", comment: w.com || "", ...(isHad ? {} : { bottles: nBottles(w), boughtAt: w.bought || "" }) };
-  let kind = w.k;
+  const orig = { name: w.n, winery: w.w || "", country: w.c || "", safra: w.s || "", value: w.v ?? "", vivino: w.viv ?? "", abv: w.abv ?? "", grapes: (w.g || []).join(", "), region: (w.reg || []).join(", "), link: w.link || "", comment: w.com || "", ...(isHad ? { date: w.had || "", where: w.ven || "" } : { bottles: nBottles(w), boughtAt: w.bought || "" }) };
+  let kind = w.k, serving = w.srv || "";
+  const ppl = w.ppl || [];
+  const venues = [...new Set(S.wines.map((x) => x.ven).filter(Boolean))].sort();
   openSheet(`<p class="eyebrow">${isHad ? "Bebido" : "Na adega"}</p><h2>${esc(w.n)}</h2><p class="sub">Só o que você mudar vai para o Notion.</p>
     <form class="form" id="ef">
-      ${isHad ? starsField("en", nota) : ""}
+      ${isHad ? `${starsField("en", nota)}
+      <div class="two"><div class="field"><label for="e-date">Quando</label><input id="e-date" type="date" value="${esc(orig.date)}" max="${todayISO()}" ${orig.date ? "required" : ""}></div>
+        <div class="field"><label for="e-where">Onde</label><input id="e-where" list="e-wl" value="${esc(orig.where)}" placeholder="Casa, bar…" autocomplete="off"><datalist id="e-wl">${venues.map((v) => `<option value="${esc(v)}">`).join("")}</datalist></div></div>
+      ${peopleField("ep", ppl)}
+      <div class="field"><label>Como</label><div class="tagpick" id="esv">${["Garrafa", "Taça"].map((x) => chip(x, x === serving, `type="button" data-s="${x}"`)).join("")}</div></div>` : ""}
       <div class="field"><label for="e-name">Nome</label><input id="e-name" value="${esc(orig.name)}" required></div>
       ${isHad ? "" : `<div class="two"><div class="field"><label for="e-bottles">Garrafas</label><input id="e-bottles" type="number" inputmode="numeric" min="1" step="1" required value="${orig.bottles}"></div>
         <div class="field"><label for="e-boughtAt">Comprado em</label><input id="e-boughtAt" value="${esc(orig.boughtAt)}"></div></div>`}
@@ -1505,6 +1534,8 @@ function openEdit(w, { back, focus } = {}) {
     </form>`, (root) => {
     if ($("#en", root)) bindStars(root, "en", nota, (n) => (nota = n));
     $$("#ek .chip", root).forEach((b) => b.onclick = () => { kind = b.dataset.k; $$("#ek .chip", root).forEach((x) => x.setAttribute("aria-pressed", x === b)); });
+    const getPeople = isHad ? bindPeople(root, "ep", ppl) : null;
+    $$("#esv .chip", root).forEach((b) => b.onclick = () => { serving = b.dataset.s; $$("#esv .chip", root).forEach((x) => x.setAttribute("aria-pressed", x === b)); });
     $("#ex", root).onclick = () => (back ? back() : openWine(w));
     if (focus && focus !== "nota") $(`#e-${focus}`, root)?.focus();
     $("#ef", root).addEventListener("submit", async (e) => {
@@ -1512,6 +1543,8 @@ function openEdit(w, { back, focus } = {}) {
       const fields = {};
       for (const k of Object.keys(orig)) { const v = $(`#e-${k}`, root).value.trim(); if (v !== String(orig[k])) fields[k] = ["grapes", "region"].includes(k) ? v.split(",").map((x) => x.trim()).filter(Boolean) : v; }
       if (isHad && nota !== (w.nota || "")) fields.nota = nota;
+      if (isHad && serving !== (w.srv || "")) fields.serving = serving;
+      if (isHad) { const now = getPeople(); if (now.length !== ppl.length || now.some((p) => !ppl.includes(p))) fields.people = now; }
       // troca só o tipo e mantém marcações como "Natural"
       if (kind && kind !== w.k) fields.kinds = [KIND_EN[kind], ...(w.kinds || []).filter((k) => ![...Object.values(KIND_EN), "Brut"].includes(k))];
       if (!Object.keys(fields).length) return back ? back() : openWine(w);
