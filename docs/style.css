@@ -576,3 +576,79 @@ body{overflow-x:clip}
 .lb .fora{left:0;width:4px;background:var(--f)}
 .lrow:active{opacity:.6}
 @media (prefers-reduced-motion: reduce){.lb i{transition:none}}
+
+
+/* ---------- v27: iPad ---------- */
+.so-lado{display:none}
+.hex .w{display:none}
+.hexwrap.nomes .hex{gap:1px}
+.hexwrap.nomes .hex .w{display:-webkit-box;-webkit-line-clamp:2;font-size:9px;line-height:1.1;max-width:72%}
+@media (min-width:700px) and (min-height:500px){
+  .app{max-width:1400px}
+  main{padding-left:20px;padding-right:20px}
+  .head{margin:0 -20px;padding-left:24px;padding-right:24px}
+  /* listas em duas colunas */
+  main .list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  main .list > :nth-child(2){border-top:0}
+  main .list > :nth-child(odd):not(:last-child){border-right:.5px solid var(--line)}
+  main .list > :only-child{grid-column:1/-1}
+  .lrows{display:grid;grid-template-columns:minmax(0,1fr)}
+  /* mapa com vãos maiores */
+  .rack{gap:8px}
+  .rack .slot{min-height:84px;border-radius:16px;padding:8px 10px}
+  .rack .slot .c{font-size:11px}.rack .slot .w{font-size:13px;line-height:1.2}
+  .basket .slot{min-height:78px;padding:7px 8px}.basket .row{gap:8px}
+  .basket .slot .c{font-size:10px}.basket .slot .w{font-size:11px}
+  .hexwrap .hex .c{font-size:10px}
+  /* números: resumo em quatro e cartões em duas colunas */
+  #v-num .stack{display:block;columns:2;column-gap:14px}
+  #v-num .stack > *{margin:0 0 14px!important;break-inside:avoid}
+  #v-num .stack > :not(.card){column-span:all}
+  #v-num .stack > .btn{display:flex}
+  #v-num .stack > .card{-webkit-backdrop-filter:none;backdrop-filter:none}
+  #v-num .stats{grid-template-columns:repeat(4,minmax(0,1fr))}
+  #v-num .seg{max-width:480px}
+  /* a folha vira painel à direita */
+  .grip{display:none}
+  .sheetbg{-webkit-backdrop-filter:none;backdrop-filter:none}
+  body.sheeted main{transform:none;filter:none}
+  .sheet{left:auto;right:12px;top:calc(var(--safe-t) + 12px);bottom:calc(max(12px,var(--safe-b)));width:min(460px,calc(100vw - 24px));max-height:none;margin:0;
+    border-radius:28px;border:.5px solid var(--line);padding:18px 20px 24px;transform:translateX(calc(100% + 24px))}
+  .sheet.on{transform:none}
+}
+@media (min-width:1300px) and (min-height:500px){#v-num .stack{columns:3}}
+/* deitado: abas na lateral, lista no meio e uma coluna fixa à direita, que o painel do vinho cobre sem tapar a lista */
+@media (min-width:1000px) and (min-height:500px){
+  :root{--col:380px;--fora:max(0px,calc((100vw - 1400px) / 2))}
+  .app{padding-left:96px}
+  main{padding-left:8px;padding-bottom:calc(32px + var(--safe-b))}
+  .head{margin-left:calc(-104px - var(--fora));padding-left:calc(108px + var(--fora));margin-right:calc(-20px - var(--fora));padding-right:calc(24px + var(--fora))}   /* o vidro do topo vai de ponta a ponta */
+  .tabbar{left:calc(var(--fora) + 14px);bottom:auto;top:calc(50% - 38px);transform:translateY(-50%);width:76px;height:auto;border-radius:38px;flex-direction:column;gap:4px}
+  .tabbar button{flex:none;width:64px;height:64px;border-radius:32px}
+  .fab{left:calc(var(--fora) + 18px);bottom:auto;top:calc(50% + 114px)}
+  .toast{bottom:calc(20px + var(--safe-b))}
+  .outbox{bottom:calc(20px + var(--safe-b))}
+  #v-adega,#v-abrir,#v-mapa{position:relative;padding-right:calc(var(--col) + 20px);min-height:calc(100dvh - var(--safe-t) - var(--safe-b) - 130px)}
+  .so-lado{display:block}
+  .lado{position:absolute;top:0;right:0;bottom:0;width:var(--col)}
+  .lado-in{position:sticky;top:calc(var(--safe-t) + 68px);max-height:calc(100dvh - var(--safe-t) - 84px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;
+    margin:0 -10px;padding:4px 10px 16px}
+  .lado-in::-webkit-scrollbar{display:none}
+  .lado-in > :first-child{margin-top:0!important}
+  .lado .list{grid-template-columns:minmax(0,1fr)}
+  main .lado .list > *{border-right:0!important}
+  main .lado .list > :nth-child(2){border-top:.5px solid var(--line)}
+  .lado .hero{box-shadow:0 6px 12px rgba(122,21,52,.22),inset 0 1px 0 rgba(255,255,255,.25)}
+  #v-adega #fopen,#v-adega #fsort{display:none}
+  #v-adega #frow:not(:has([data-clear])){display:none}
+  #v-abrir > .seg{margin-top:4px!important}
+  .sheet{right:calc(var(--fora) + 12px);width:calc(var(--col) + 24px)}
+  body.solto .sheetbg{display:none}
+  .wine.aberto{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
+}
+/* a lista ao lado da coluna fixa só volta a ter duas colunas no iPad grande */
+@media (min-width:1000px) and (max-width:1299px) and (min-height:500px){
+  main .view:not(#v-num) .list{grid-template-columns:minmax(0,1fr)}
+  main .view:not(#v-num) .list > *{border-right:0!important}
+  main .view:not(#v-num) .list > :nth-child(2){border-top:.5px solid var(--line)}
+}
